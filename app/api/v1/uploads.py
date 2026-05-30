@@ -35,7 +35,7 @@ def upload_image(file: UploadFileDep, service: UploadServiceDep) -> UploadRead:
         )
 
     try:
-        return service.save(file)
+        return UploadRead.model_validate(service.save(file))
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

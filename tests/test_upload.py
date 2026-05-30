@@ -66,8 +66,8 @@ def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Path) ->
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_settings] = lambda: Settings(
-        database_url="postgresql+psycopg://postgres:postgres@localhost:5432/test",
-        upload_dir=str(tmp_path),
+        DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
+        UPLOAD_DIR=str(tmp_path),
     )
     try:
         response = TestClient(app).post(
