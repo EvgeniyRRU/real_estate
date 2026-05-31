@@ -54,6 +54,7 @@ def test_alembic_upgrade_and_downgrade_uploads_table(tmp_path: Path) -> None:
 
     assert upgrade.returncode == 0, upgrade.stderr
     assert "uploads" in sqlite_table_names(database_path)
+    assert "image_processing_jobs" in sqlite_table_names(database_path)
     assert sqlite_column_names(database_path, "uploads") == [
         "id",
         "original_filename",
@@ -63,8 +64,24 @@ def test_alembic_upgrade_and_downgrade_uploads_table(tmp_path: Path) -> None:
         "size_bytes",
         "created_at",
     ]
+    assert sqlite_column_names(database_path, "image_processing_jobs") == [
+        "id",
+        "upload_id",
+        "state",
+        "provider",
+        "model",
+        "prompt",
+        "description",
+        "raw_response",
+        "error_message",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "completed_at",
+    ]
 
     downgrade = run_alembic("downgrade", "base", database_url)
 
     assert downgrade.returncode == 0, downgrade.stderr
     assert "uploads" not in sqlite_table_names(database_path)
+    assert "image_processing_jobs" not in sqlite_table_names(database_path)

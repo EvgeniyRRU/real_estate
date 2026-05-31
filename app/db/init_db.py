@@ -1,7 +1,7 @@
-from app.models import Upload
+from app.models import ImageProcessingJob, Upload
 from app.models.base import Base
 
-__all__ = ["Upload"]
+__all__ = ["ImageProcessingJob", "Upload"]
 
 
 def init_db() -> None:
