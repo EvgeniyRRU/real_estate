@@ -17,7 +17,175 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.3.5",
+    "pytest-asyncio>=1.4.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.15.15",
 ]
 
 [tool.fastapi]
 entrypoint = "app.main:app"
+
+[tool.ruff]
+src = ["app"]
+show-fixes = true
+line-length = 120
+# ignore-init-module-imports = true # проверить как работает
+exclude = [
+    ".env",
+    ".flake8",
+    "Makefile",
+    "Pipfile.lock",
+    "tests",
+    ".bzr",
+    ".direnv",
+    ".eggs",
+    ".git",
+    ".git-rewrite",
+    ".hg",
+    ".ipynb_checkpoints",
+    ".mypy_cache",
+    ".nox",
+    ".pants.d",
+    ".pyenv",
+    ".pytest_cache",
+    ".pytype",
+    ".ruff_cache",
+    ".svn",
+    ".tox",
+    ".venv",
+    ".vscode",
+    "__pypackages__",
+    "_build",
+    "buck-out",
+    "build",
+    "dist",
+    "node_modules",
+    "site-packages",
+    "venv",
+    "alembic",
+    ".pre-commit-config.yaml",
+]
+target-version = "py313"
+#format = "text"
+respect-gitignore = true
+
+[tool.ruff.lint]
+select = [
+    # "ALL",
+    "F", # Pyflakes (F)
+    "E", # pycodestyle (E)
+    "W", # pycodestyle (W)
+    "C90", # mccabe (C90)
+    "I", # Isort (F)
+    "N", # pep8-naming (N)
+    "D", # pydocstyle (D)
+    "UP", # pyupgrade (UP)
+    "YTT", # flake8-2020 (YTT)
+    # "ANN", # flake8-annotations (ANN), [x]
+    "ASYNC", # flake8-async (ASYNC)
+    "S", # flake8-bandit (S)
+    # "BLE", # flake8-blind-except (BLE)
+    # "FBT", # flake8-boolean-trap (FBT)
+    "B", # flake8-bugbear (B)
+    "A", # flake8-builtins (A)
+    "COM", # flake8-commas-com (COM)
+    # "CPY", # flake8-copyright (CPY)
+    "C4", # flake8-comprehensions (C4)
+    # >>>> НАДО, БЫЛИ ошибки в проде >>>> "DTZ", # flake8-datetimez (DTZ)
+    "T10", # flake8-debugger (T10)
+    # "DJ", # flake8-django (DJ)
+    "EM",  # flake8-errmsg (EM)
+    "EXE", # flake8-executable (EXE)
+    # "FA", # flake8-future-annotations (FA)
+    "ISC", # flake8-implicit-str-concat (ISC)
+    "ICN", # flake8-import-conventions (ICN)
+    # "G", # flake8-logging-format (G)
+    "INP", # flake8-no-pep420 (INP)
+    "PIE", # flake8-pie (PIE)
+    "T20", # flake8-print (T20)
+    "PYI", # flake8-pyi (PYI)
+    "PT", # flake8-pytest-style (PT)
+    "Q", # flake8-quotes (Q)
+    "RSE", # flake8-raise (RSE)
+    "RET", # flake8-return (RET)
+    "SLF", # flake8-self (SLF)
+    "SLOT", # flake8-slots (SLOT)
+    "SIM", # flake8-simplify (SIM)
+    "TID", # flake8-tidy-imports (TID)
+    "TCH", # flake8-type-checking (TCH)
+    "INT", # flake8-gettext (INT)
+    # "ARG", # IGNORE flake8-unused-arguments (ARG)
+    "PTH", # flake8-use-pathlib (PTH)
+    # "TD", # IGNORE flake8-todos (TD)
+    # "FIX", # IGNORE flake8-fixme (FIX)
+    # "ERA", # IGNORE eradicate (ERA)
+    "PD", # pandas-vet (PD)
+    "PGH", # pygrep-hooks (PGH)
+    "PL", # Pylint (PL)
+    # "TRY", # INGORE tryceratops (TRY)
+    "TRY201", # tryceratops (TRY)
+    "FLY", # flynt (FLY)
+    "NPY", # NumPy-specific rules (NPY)
+    "AIR", # Airflow (AIR)
+    "PERF", # Perflint (PERF)
+    "RUF", # Ruff-specific rules (RUF)
+]
+ignore = [
+    "ANN", # flake8-annotations (ANN),
+    # "CPY", # flake8-copyright (CPY),
+    "DJ", # flake8-django (DJ)
+    "FA", # flake8-future-annotations (FA)
+    "G", # flake8-logging-format (G)
+    "FBT", # flake8-boolean-trap (FBT)
+    "TRY", # tryceratops (TRY)
+    "ARG", # IGNORE flake8-unused-arguments (ARG)
+    "ERA", # IGNORE eradicate (ERA) коменты в коде >> мы допускаем
+    "TD", # IGNORE flake8-todos (TD) туду в коде  >> мы допускаем
+    "FIX", # IGNORE flake8-fixme (FIX) фиксме в коде  >> мы допускаем
+    "BLE", # flake8-blind-except (BLE)
+    "E501", # Line too long. >> Блек справляется лучше
+    # "RUF100", # Unused blanket `noqa` directive
+    "RUF001", # Латиница в строках
+    "RUF002", # Латиница в строках
+    "RUF003", # Латиница в строках
+    "B904", # raise-without-from-inside-except
+    "RET504", # 22 Unnecessary variable assignment before `return` statement
+    "RUF012",  # Mutable class attributes
+
+    # pydocstyle (D)
+    "D102", # 275 Missing docstring in public method
+    "D101", # 203 Missing docstring in public class
+    "D103", # 194 Missing docstring in public function
+    "D100", # 119 Missing docstring in public module
+    "D104", # 52 Missing docstring in public package
+    "D106", # 34 Missing docstring in public nested class
+    "D107", # 31 Missing docstring in `__init__`
+    "D205", # 18 1 blank line required between summary line and description
+    "D105", # 6 Missing docstring in magic method
+    "D400", # First line should end with a period
+    "D415", # First line should end with a period, question mark, or exclamation point
+    "D401", # 1 First line of docstring should be in imperative mood: "Prints all of the function profiler results to a given file. (stdout by default)."
+
+    "D203", # warning: `one-blank-line-before-class` (D203) and `no-blank-line-before-class` (D211) are incompatible. Ignoring `one-blank-line-before-class`.
+    "D212", # warning: `multi-line-summary-first-line` (D212) and `multi-line-summary-second-line` (D213) are incompatible. Ignoring `multi-line-summary-second-line`.
+
+    # Pylint Refactor (PLR)
+    "PLR0913", # 69 Too many arguments to function call (10 > 5)
+
+    "COM812",  # missing-trailing-comma
+
+
+    "SLOT000",  # Subclasses of `str` should define `__slots__`
+    "B008",  # Do not perform function call `Depends` in argument default
+    "N999",  # Invalid module name
+]
+
+[tool.ruff.lint.flake8-builtins]
+builtins-ignorelist = ["id", "type"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-local-folder = ["src"]
+
+[tool.ruff.format]
+skip-magic-trailing-comma = false
