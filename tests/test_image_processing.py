@@ -10,7 +10,6 @@ from app.core.config import Settings
 from app.main import app
 from app.models.base import Base
 from app.models.image_processing import (
-    ImageProcessingJob,
     ImageProcessingState,
 )
 from app.models.upload import Upload
@@ -239,21 +238,21 @@ def test_openrouter_vlm_client_sends_base64_image_and_extracts_description(
 ) -> None:
     captured: dict = {}
 
-    class FakeHTTPClient:
-        def post(self, url: str, headers: dict, json: dict, timeout: float):
-            captured["url"] = url
-            captured["headers"] = headers
-            captured["json"] = json
-            captured["timeout"] = timeout
+    class FakeCompletion:
+        choices = [type("Choice", (), {"message": type("Message", (), {"content": "A red square."})()})()]
 
-            class FakeResponse:
-                def raise_for_status(self) -> None:
-                    return None
+        def model_dump(self, mode: str) -> dict:
+            captured["model_dump_mode"] = mode
+            return {"choices": [{"message": {"content": "A red square."}}]}
 
-                def json(self) -> dict:
-                    return {"choices": [{"message": {"content": "A red square."}}]}
+    class FakeCompletions:
+        def create(self, model: str, messages: list[dict]):
+            captured["model"] = model
+            captured["messages"] = messages
+            return FakeCompletion()
 
-            return FakeResponse()
+    class FakeOpenAIClient:
+        chat = type("Chat", (), {"completions": FakeCompletions()})()
 
     image_path = tmp_path / "square.png"
     image_path.write_bytes(b"\x89PNGdata")
@@ -265,16 +264,15 @@ def test_openrouter_vlm_client_sends_base64_image_and_extracts_description(
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
             VLM_DESCRIPTION_PROMPT="Describe the image.",
         ),
-        http_client=FakeHTTPClient(),
+        openai_client=FakeOpenAIClient(),
     )
 
     description, raw_response = client.describe_image(image_path, "image/png")
 
     assert description == "A red square."
     assert raw_response == {"choices": [{"message": {"content": "A red square."}}]}
-    assert captured["url"] == "https://openrouter.ai/api/v1/chat/completions"
-    assert captured["headers"]["Authorization"] == "Bearer test-key"
-    assert captured["json"]["model"] == "openai/gpt-4.1-mini"
-    assert captured["json"]["messages"][0]["content"][0]["text"] == "Describe the image."
-    image_url = captured["json"]["messages"][0]["content"][1]["image_url"]["url"]
+    assert captured["model"] == "openai/gpt-4.1-mini"
+    assert captured["model_dump_mode"] == "json"
+    assert captured["messages"][0]["content"][0]["text"] == "Describe the image."
+    image_url = captured["messages"][0]["content"][1]["image_url"]["url"]
     assert image_url.startswith("data:image/png;base64,")

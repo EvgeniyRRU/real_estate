@@ -1,11 +1,11 @@
 """Image description job orchestration and VLM client integration."""
 
 import base64
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-import httpx
+from openai import OpenAI
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,14 +17,13 @@ from app.models.upload import Upload
 class InvalidImageProcessingTransitionError(ValueError):
     """Raised when an image processing job moves from an unexpected state."""
 
-    pass
-
 
 class VLMClient(Protocol):
     """Protocol for clients that can generate descriptions for image files."""
 
     def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
-        """Generate a text description for an image file.
+        """
+        Generate a text description for an image file.
 
         Args:
             image_path (Path): Filesystem path to the image bytes that should be
@@ -35,12 +34,14 @@ class VLMClient(Protocol):
         Returns:
             tuple[str, Any]: A two-item tuple containing the generated
             description text and the provider-specific raw response payload.
+
         """
-        pass
+        raise NotImplementedError
 
 
 class OpenRouterVLMClient:
-    """OpenRouter-backed client for describing images with a VLM.
+    """
+    OpenRouter-backed client for describing images with a VLM.
 
     The client reads image bytes from disk, encodes them as a data URL, and
     sends them to the configured OpenRouter chat completions endpoint using the
@@ -49,24 +50,29 @@ class OpenRouterVLMClient:
     Attributes:
         settings (Settings): Application settings containing OpenRouter
             credentials, endpoint, model, and prompt configuration.
-        http_client (Any): HTTP client object with a ``post`` method compatible
-            with ``httpx.Client.post``.
+        openai_client (Any): OpenAI SDK-compatible client object with
+            ``chat.completions.create``.
+
     """
 
-    def __init__(self, settings: Settings, http_client: Any | None = None) -> None:
-        """Initialize the OpenRouter VLM client.
+    def __init__(self, settings: Settings, openai_client: Any | None = None) -> None:
+        """
+        Initialize the OpenRouter VLM client.
 
         Args:
             settings (Settings): Application settings used to configure
                 OpenRouter authentication, base URL, model, and prompt.
-            http_client (Any | None): Optional HTTP client to use for requests.
-                When omitted, a new synchronous ``httpx.Client`` is created.
+            openai_client (Any | None): Optional OpenAI SDK-compatible client to
+                use for requests. When omitted, a new ``OpenAI`` client is
+                created for the configured OpenRouter base URL.
+
         """
         self.settings = settings
-        self.http_client = http_client or httpx.Client()
+        self.openai_client = openai_client
 
     def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
-        """Generate an image description through OpenRouter.
+        """
+        Generate an image description through OpenRouter.
 
         Args:
             image_path (Path): Filesystem path to the image bytes that should be
@@ -82,56 +88,53 @@ class OpenRouterVLMClient:
             ValueError: If ``OPENROUTER_API_KEY`` is not configured or the
                 OpenRouter response does not contain a non-empty description.
             OSError: If the image file cannot be read from ``image_path``.
-            httpx.HTTPStatusError: If OpenRouter returns an unsuccessful HTTP
-                response status.
-            httpx.HTTPError: If the request fails before a valid HTTP response is
-                received.
-            KeyError: If the response JSON does not match the expected chat
+            openai.APIError: If OpenRouter returns an API error through the
+                OpenAI SDK.
+            AttributeError: If the response does not match the expected chat
                 completions response shape.
+
         """
         if not self.settings.openrouter_api_key:
-            raise ValueError("OPENROUTER_API_KEY is required to process images")
+            error_message = "OPENROUTER_API_KEY is required to process images"
+            raise ValueError(error_message)
 
         image_bytes = image_path.read_bytes()
         encoded_image = base64.b64encode(image_bytes).decode("ascii")
         data_url = f"data:{content_type};base64,{encoded_image}"
-        response = self.http_client.post(
-            f"{self.settings.openrouter_base_url.rstrip('/')}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.settings.openrouter_api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": self.settings.openrouter_vlm_model,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": self.settings.vlm_description_prompt,
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": data_url},
-                            },
-                        ],
-                    },
-                ],
-            },
-            timeout=60.0,
+        client = self.openai_client or OpenAI(
+            base_url=self.settings.openrouter_base_url,
+            api_key=self.settings.openrouter_api_key,
         )
-        response.raise_for_status()
-        raw_response = response.json()
-        description = raw_response["choices"][0]["message"]["content"]
+        response = client.chat.completions.create(
+            model=self.settings.openrouter_vlm_model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": self.settings.vlm_description_prompt,
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": data_url},
+                        },
+                    ],
+                },
+            ],
+        )
+        raw_response = response.model_dump(mode="json")
+        description = response.choices[0].message.content
         if not isinstance(description, str) or not description:
-            raise ValueError("OpenRouter response did not include a description")
+            error_message = "OpenRouter response did not include a description"
+            raise ValueError(error_message)
 
         return description, raw_response
 
 
 class ImageProcessingService:
-    """Service for creating, listing, and executing image processing jobs.
+    """
+    Service for creating, listing, and executing image processing jobs.
 
     The service owns the lifecycle of ``ImageProcessingJob`` records and keeps
     state transitions explicit. It creates queued jobs for uploads, processes
@@ -145,6 +148,7 @@ class ImageProcessingService:
             prompt values.
         vlm_client (VLMClient): Client used to generate descriptions from stored
             upload files.
+
     """
 
     def __init__(
@@ -153,7 +157,8 @@ class ImageProcessingService:
         settings: Settings,
         vlm_client: VLMClient | None = None,
     ) -> None:
-        """Initialize the image processing service.
+        """
+        Initialize the image processing service.
 
         Args:
             db (Session): SQLAlchemy session used for all upload and job
@@ -163,13 +168,15 @@ class ImageProcessingService:
             vlm_client (VLMClient | None): Optional VLM client implementation.
                 When omitted, an ``OpenRouterVLMClient`` is created from the
                 provided settings.
+
         """
         self.db = db
         self.settings = settings
         self.vlm_client = vlm_client or OpenRouterVLMClient(settings=settings)
 
     def create_job(self, upload_id: int) -> ImageProcessingJob | None:
-        """Create a queued image processing job for an upload.
+        """
+        Create a queued image processing job for an upload.
 
         Args:
             upload_id (int): Primary key of the ``Upload`` record that should be
@@ -182,12 +189,13 @@ class ImageProcessingService:
         Raises:
             SQLAlchemyError: If the database transaction fails while adding,
                 committing, or refreshing the new job.
+
         """
         upload = self.db.get(Upload, upload_id)
         if upload is None:
             return None
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         job = ImageProcessingJob(
             upload_id=upload.id,
             state=ImageProcessingState.QUEUED.value,
@@ -203,7 +211,8 @@ class ImageProcessingService:
         return job
 
     def get_job(self, job_id: int) -> ImageProcessingJob | None:
-        """Return a single image processing job by primary key.
+        """
+        Return a single image processing job by primary key.
 
         Args:
             job_id (int): Primary key of the ``ImageProcessingJob`` record to
@@ -212,11 +221,13 @@ class ImageProcessingService:
         Returns:
             ImageProcessingJob | None: The matching job when it exists,
             otherwise ``None``.
+
         """
         return self.db.get(ImageProcessingJob, job_id)
 
     def list_jobs_for_upload(self, upload_id: int) -> list[ImageProcessingJob] | None:
-        """List processing jobs for a specific upload.
+        """
+        List processing jobs for a specific upload.
 
         Jobs are returned newest first, ordered by creation timestamp and then
         primary key to keep results deterministic when timestamps match.
@@ -228,6 +239,7 @@ class ImageProcessingService:
         Returns:
             list[ImageProcessingJob] | None: Ordered list of jobs for the upload,
             or ``None`` when no upload exists for ``upload_id``.
+
         """
         upload = self.db.get(Upload, upload_id)
         if upload is None:
@@ -242,7 +254,8 @@ class ImageProcessingService:
         )
 
     def process_job(self, job_id: int) -> ImageProcessingJob | None:
-        """Run a queued image processing job through the configured VLM client.
+        """
+        Run a queued image processing job through the configured VLM client.
 
         The job is first moved to ``processing``. If the VLM client returns a
         description, the job is marked ``succeeded`` with the description and raw
@@ -262,6 +275,7 @@ class ImageProcessingService:
                 attempted from an unexpected state.
             SQLAlchemyError: If a database transaction fails while updating job
                 state or result fields.
+
         """
         job = self.get_job(job_id)
         if job is None:
@@ -285,7 +299,8 @@ class ImageProcessingService:
         return job
 
     def mark_processing(self, job: ImageProcessingJob) -> ImageProcessingJob:
-        """Mark a queued job as currently processing.
+        """
+        Mark a queued job as currently processing.
 
         Args:
             job (ImageProcessingJob): Job instance that must currently be in the
@@ -300,9 +315,10 @@ class ImageProcessingService:
                 queued.
             SQLAlchemyError: If the database transaction fails while committing
                 or refreshing the job.
+
         """
         self._ensure_transition(job, ImageProcessingState.QUEUED)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         job.state = ImageProcessingState.PROCESSING.value
         job.started_at = now
         job.updated_at = now
@@ -316,7 +332,8 @@ class ImageProcessingService:
         description: str,
         raw_response: Any,
     ) -> ImageProcessingJob:
-        """Mark a processing job as succeeded.
+        """
+        Mark a processing job as succeeded.
 
         Args:
             job (ImageProcessingJob): Job instance that must currently be in the
@@ -335,9 +352,10 @@ class ImageProcessingService:
                 processing.
             SQLAlchemyError: If the database transaction fails while committing
                 or refreshing the job.
+
         """
         self._ensure_transition(job, ImageProcessingState.PROCESSING)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         job.state = ImageProcessingState.SUCCEEDED.value
         job.description = description
         job.raw_response = raw_response
@@ -353,7 +371,8 @@ class ImageProcessingService:
         job: ImageProcessingJob,
         error_message: str,
     ) -> ImageProcessingJob:
-        """Mark a processing job as failed.
+        """
+        Mark a processing job as failed.
 
         Args:
             job (ImageProcessingJob): Job instance that must currently be in the
@@ -370,9 +389,10 @@ class ImageProcessingService:
                 processing.
             SQLAlchemyError: If the database transaction fails while committing
                 or refreshing the job.
+
         """
         self._ensure_transition(job, ImageProcessingState.PROCESSING)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         job.state = ImageProcessingState.FAILED.value
         job.error_message = error_message
         job.completed_at = now
@@ -386,7 +406,8 @@ class ImageProcessingService:
         job: ImageProcessingJob,
         expected_state: ImageProcessingState,
     ) -> None:
-        """Validate that a job is currently in the expected state.
+        """
+        Validate that a job is currently in the expected state.
 
         Args:
             job (ImageProcessingJob): Job instance whose current state should be
@@ -397,8 +418,8 @@ class ImageProcessingService:
         Raises:
             InvalidImageProcessingTransitionError: If ``job.state`` does not
                 match ``expected_state``.
+
         """
         if job.state != expected_state.value:
-            raise InvalidImageProcessingTransitionError(
-                f"Cannot transition image processing job {job.id} from {job.state}"
-            )
+            error_message = f"Cannot transition image processing job {job.id} from {job.state}"
+            raise InvalidImageProcessingTransitionError(error_message)

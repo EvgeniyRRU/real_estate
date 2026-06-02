@@ -11,7 +11,8 @@ from app.models.upload import Upload
 
 
 class UploadService:
-    """Service for storing uploaded files and recording upload metadata.
+    """
+    Service for storing uploaded files and recording upload metadata.
 
     The service coordinates two parts of the upload workflow: writing the
     incoming file bytes to the configured upload directory and creating the
@@ -23,22 +24,26 @@ class UploadService:
         db (Session): SQLAlchemy session used to persist and refresh upload
             metadata records.
         upload_dir (Path): Directory where uploaded file bytes are stored.
+
     """
 
     def __init__(self, db: Session, settings: Settings) -> None:
-        """Initialize the upload service.
+        """
+        Initialize the upload service.
 
         Args:
             db (Session): SQLAlchemy session used for creating and committing
                 ``Upload`` model instances.
             settings (Settings): Application settings containing the configured
                 upload directory path.
+
         """
         self.db = db
         self.upload_dir = Path(settings.upload_dir)
 
     def save(self, file: UploadFile) -> Upload:
-        """Store an uploaded file and persist its metadata.
+        """
+        Store an uploaded file and persist its metadata.
 
         The uploaded file is read from the beginning, written to the configured
         upload directory with a generated UUID-based filename, and represented
@@ -62,6 +67,7 @@ class UploadService:
                 cannot be written to disk.
             SQLAlchemyError: If the database transaction fails while adding,
                 committing, or refreshing the upload metadata record.
+
         """
         original_filename = file.filename or "upload"
         suffix = Path(original_filename).suffix
@@ -72,7 +78,8 @@ class UploadService:
         file.file.seek(0)
         data = file.file.read()
         if not data:
-            raise ValueError("empty upload")
+            error_message = "empty upload"
+            raise ValueError(error_message)
 
         file_path.write_bytes(data)
 
