@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, status
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
@@ -10,7 +10,7 @@ from app.services.image_processing import ImageProcessingService
 
 router = APIRouter(tags=["image-processing"])
 
-DatabaseDep = Annotated[Session, Depends(get_db)]
+DatabaseDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 UploadIdPath = Annotated[int, Path(ge=1)]
 JobIdPath = Annotated[int, Path(ge=1)]
@@ -34,11 +34,11 @@ ImageProcessingServiceDep = Annotated[
     response_model=ImageProcessingJobRead,
     status_code=status.HTTP_201_CREATED,
 )
-def create_processing_job(
+async def create_processing_job(
     upload_id: UploadIdPath,
     service: ImageProcessingServiceDep,
 ) -> ImageProcessingJobRead:
-    job = service.create_job(upload_id)
+    job = await service.create_job(upload_id)
     if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -52,11 +52,11 @@ def create_processing_job(
     "/uploads/{upload_id}/processing-jobs",
     response_model=list[ImageProcessingJobRead],
 )
-def list_processing_jobs(
+async def list_processing_jobs(
     upload_id: UploadIdPath,
     service: ImageProcessingServiceDep,
 ) -> list[ImageProcessingJobRead]:
-    jobs = service.list_jobs_for_upload(upload_id)
+    jobs = await service.list_jobs_for_upload(upload_id)
     if jobs is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -70,11 +70,11 @@ def list_processing_jobs(
     "/processing-jobs/{job_id}",
     response_model=ImageProcessingJobRead,
 )
-def read_processing_job(
+async def read_processing_job(
     job_id: JobIdPath,
     service: ImageProcessingServiceDep,
 ) -> ImageProcessingJobRead:
-    job = service.get_job(job_id)
+    job = await service.get_job(job_id)
     if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

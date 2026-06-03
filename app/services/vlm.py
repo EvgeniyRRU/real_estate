@@ -4,7 +4,8 @@ import base64
 from pathlib import Path
 from typing import Any, Protocol
 
-from openai import OpenAI
+import anyio
+from openai import AsyncOpenAI
 
 from app.core.config import Settings
 
@@ -12,7 +13,7 @@ from app.core.config import Settings
 class VLMClient(Protocol):
     """Protocol for clients that can generate descriptions for image files."""
 
-    def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
+    async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
         """
         Generate a text description for an image file.
 
@@ -61,7 +62,7 @@ class OpenRouterVLMClient:
         self.settings = settings
         self.openai_client = openai_client
 
-    def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
+    async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
         """
         Generate an image description through OpenRouter.
 
@@ -89,14 +90,14 @@ class OpenRouterVLMClient:
             error_message = "OPENROUTER_API_KEY is required to process images"
             raise ValueError(error_message)
 
-        image_bytes = image_path.read_bytes()
+        image_bytes = await anyio.Path(image_path).read_bytes()
         encoded_image = base64.b64encode(image_bytes).decode("ascii")
         data_url = f"data:{content_type};base64,{encoded_image}"
-        client = self.openai_client or OpenAI(
+        client = self.openai_client or AsyncOpenAI(
             base_url=self.settings.openrouter_base_url,
             api_key=self.settings.openrouter_api_key,
         )
-        response = client.chat.completions.create(
+        response = await client.chat.completions.create(
             model=self.settings.openrouter_vlm_model,
             messages=[
                 {

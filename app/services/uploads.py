@@ -3,8 +3,9 @@
 from pathlib import Path
 from uuid import uuid4
 
+import anyio
 from fastapi import UploadFile
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.models.upload import Upload
@@ -21,18 +22,18 @@ class UploadService:
     handling.
 
     Attributes:
-        db (Session): SQLAlchemy session used to persist and refresh upload
+        db (AsyncSession): SQLAlchemy session used to persist and refresh upload
             metadata records.
         upload_dir (Path): Directory where uploaded file bytes are stored.
 
     """
 
-    def __init__(self, db: Session, settings: Settings) -> None:
+    def __init__(self, db: AsyncSession, settings: Settings) -> None:
         """
         Initialize the upload service.
 
         Args:
-            db (Session): SQLAlchemy session used for creating and committing
+            db (AsyncSession): SQLAlchemy session used for creating and committing
                 ``Upload`` model instances.
             settings (Settings): Application settings containing the configured
                 upload directory path.
@@ -41,7 +42,7 @@ class UploadService:
         self.db = db
         self.upload_dir = Path(settings.upload_dir)
 
-    def save(self, file: UploadFile) -> Upload:
+    async def save(self, file: UploadFile) -> Upload:
         """
         Store an uploaded file and persist its metadata.
 
@@ -74,14 +75,14 @@ class UploadService:
         stored_filename = f"{uuid4().hex}{suffix}"
         file_path = self.upload_dir / stored_filename
 
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
-        file.file.seek(0)
-        data = file.file.read()
+        await anyio.Path(self.upload_dir).mkdir(parents=True, exist_ok=True)
+        await file.seek(0)
+        data = await file.read()
         if not data:
             error_message = "empty upload"
             raise ValueError(error_message)
 
-        file_path.write_bytes(data)
+        await anyio.Path(file_path).write_bytes(data)
 
         upload = Upload(
             original_filename=original_filename,
@@ -91,6 +92,6 @@ class UploadService:
             size_bytes=len(data),
         )
         self.db.add(upload)
-        self.db.commit()
-        self.db.refresh(upload)
+        await self.db.commit()
+        await self.db.refresh(upload)
         return upload

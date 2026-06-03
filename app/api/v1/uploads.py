@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
@@ -10,7 +10,7 @@ from app.services.uploads import UploadService
 
 router = APIRouter(tags=["uploads"])
 
-DatabaseDep = Annotated[Session, Depends(get_db)]
+DatabaseDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
@@ -27,7 +27,7 @@ UploadFileDep = Annotated[UploadFile, File()]
     response_model=UploadRead,
     status_code=status.HTTP_201_CREATED,
 )
-def upload_image(file: UploadFileDep, service: UploadServiceDep) -> UploadRead:
+async def upload_image(file: UploadFileDep, service: UploadServiceDep) -> UploadRead:
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -35,7 +35,7 @@ def upload_image(file: UploadFileDep, service: UploadServiceDep) -> UploadRead:
         )
 
     try:
-        return UploadRead.model_validate(service.save(file))
+        return UploadRead.model_validate(await service.save(file))
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

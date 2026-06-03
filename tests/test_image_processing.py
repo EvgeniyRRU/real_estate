@@ -1,9 +1,10 @@
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.v1.image_processing import get_image_processing_service
 from app.core.config import Settings
@@ -20,9 +21,10 @@ from app.services.image_processing import (
 from app.services.vlm import OpenRouterVLMClient
 
 
-def test_create_processing_job_for_upload_returns_queued_job() -> None:
+@pytest.mark.asyncio
+async def test_create_processing_job_for_upload_returns_queued_job() -> None:
     class FakeService:
-        def create_job(self, upload_id: int) -> dict:
+        async def create_job(self, upload_id: int) -> dict:
             assert upload_id == 7
             return {
                 "id": 11,
@@ -42,7 +44,8 @@ def test_create_processing_job_for_upload_returns_queued_job() -> None:
 
     app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
     try:
-        response = TestClient(app).post("/api/v1/uploads/7/processing-jobs")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.post("/api/v1/uploads/7/processing-jobs")
     finally:
         app.dependency_overrides.clear()
 
@@ -51,15 +54,17 @@ def test_create_processing_job_for_upload_returns_queued_job() -> None:
     assert response.json()["upload_id"] == 7
 
 
-def test_create_processing_job_for_missing_upload_returns_404() -> None:
+@pytest.mark.asyncio
+async def test_create_processing_job_for_missing_upload_returns_404() -> None:
     class FakeService:
-        def create_job(self, upload_id: int) -> None:
+        async def create_job(self, upload_id: int) -> None:
             assert upload_id == 404
             return None
 
     app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
     try:
-        response = TestClient(app).post("/api/v1/uploads/404/processing-jobs")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.post("/api/v1/uploads/404/processing-jobs")
     finally:
         app.dependency_overrides.clear()
 
@@ -67,9 +72,10 @@ def test_create_processing_job_for_missing_upload_returns_404() -> None:
     assert response.json() == {"detail": "Upload not found"}
 
 
-def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
+@pytest.mark.asyncio
+async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
     class FakeService:
-        def list_jobs_for_upload(self, upload_id: int) -> list[dict]:
+        async def list_jobs_for_upload(self, upload_id: int) -> list[dict]:
             assert upload_id == 7
             return [
                 {
@@ -106,7 +112,8 @@ def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
 
     app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
     try:
-        response = TestClient(app).get("/api/v1/uploads/7/processing-jobs")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/uploads/7/processing-jobs")
     finally:
         app.dependency_overrides.clear()
 
@@ -114,15 +121,17 @@ def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
     assert [job["id"] for job in response.json()] == [12, 11]
 
 
-def test_read_missing_processing_job_returns_404() -> None:
+@pytest.mark.asyncio
+async def test_read_missing_processing_job_returns_404() -> None:
     class FakeService:
-        def get_job(self, job_id: int) -> None:
+        async def get_job(self, job_id: int) -> None:
             assert job_id == 999
             return None
 
     app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
     try:
-        response = TestClient(app).get("/api/v1/processing-jobs/999")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/processing-jobs/999")
     finally:
         app.dependency_overrides.clear()
 
@@ -130,20 +139,20 @@ def test_read_missing_processing_job_returns_404() -> None:
     assert response.json() == {"detail": "Processing job not found"}
 
 
-@pytest.fixture()
-def db_session(tmp_path: Path) -> Session:
-    engine = create_engine(f"sqlite:///{tmp_path / 'test.sqlite3'}")
-    Base.metadata.create_all(engine)
-    session_factory = sessionmaker(bind=engine)
-    session = session_factory()
-    try:
+@pytest_asyncio.fixture()
+async def db_session(tmp_path: Path) -> AsyncGenerator[AsyncSession]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.sqlite3'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with session_factory() as session:
         yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.drop_all)
+    await engine.dispose()
 
 
-def create_upload(db: Session, tmp_path: Path) -> Upload:
+async def create_upload(db: AsyncSession, tmp_path: Path) -> Upload:
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"\x89PNGdata")
     upload = Upload(
@@ -154,16 +163,17 @@ def create_upload(db: Session, tmp_path: Path) -> Upload:
         size_bytes=8,
     )
     db.add(upload)
-    db.commit()
-    db.refresh(upload)
+    await db.commit()
+    await db.refresh(upload)
     return upload
 
 
-def test_processing_service_creates_queued_jobs_for_existing_upload(
-    db_session: Session,
+@pytest.mark.asyncio
+async def test_processing_service_creates_queued_jobs_for_existing_upload(
+    db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
-    upload = create_upload(db_session, tmp_path)
+    upload = await create_upload(db_session, tmp_path)
     service = ImageProcessingService(
         db=db_session,
         settings=Settings(
@@ -173,8 +183,8 @@ def test_processing_service_creates_queued_jobs_for_existing_upload(
         ),
     )
 
-    first = service.create_job(upload.id)
-    second = service.create_job(upload.id)
+    first = await service.create_job(upload.id)
+    second = await service.create_job(upload.id)
 
     assert first is not None
     assert second is not None
@@ -184,46 +194,48 @@ def test_processing_service_creates_queued_jobs_for_existing_upload(
     assert first.id != second.id
 
 
-def test_processing_service_rejects_invalid_transition(
-    db_session: Session,
+@pytest.mark.asyncio
+async def test_processing_service_rejects_invalid_transition(
+    db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
-    upload = create_upload(db_session, tmp_path)
+    upload = await create_upload(db_session, tmp_path)
     service = ImageProcessingService(
         db=db_session,
         settings=Settings(DATABASE_URL="sqlite:///unused"),
     )
-    job = service.create_job(upload.id)
+    job = await service.create_job(upload.id)
     assert job is not None
 
     with pytest.raises(InvalidImageProcessingTransitionError):
-        service.mark_succeeded(
+        await service.mark_succeeded(
             job=job,
             description="A small image.",
             raw_response={"ok": True},
         )
 
 
-def test_processing_service_runs_queued_job_with_vlm_client(
-    db_session: Session,
+@pytest.mark.asyncio
+async def test_processing_service_runs_queued_job_with_vlm_client(
+    db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
     class FakeVLMClient:
-        def describe_image(self, image_path: Path, content_type: str) -> tuple[str, dict]:
+        async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, dict]:
             assert image_path.read_bytes() == b"\x89PNGdata"
             assert content_type == "image/png"
             return "A tiny PNG image.", {"choices": [{"message": {"content": "A tiny PNG image."}}]}
 
-    upload = create_upload(db_session, tmp_path)
+    upload = await create_upload(db_session, tmp_path)
     service = ImageProcessingService(
         db=db_session,
         settings=Settings(DATABASE_URL="sqlite:///unused"),
         vlm_client=FakeVLMClient(),
     )
-    job = service.create_job(upload.id)
+    job = await service.create_job(upload.id)
     assert job is not None
 
-    processed = service.process_job(job.id)
+    processed = await service.process_job(job.id)
 
     assert processed is not None
     assert processed.state == ImageProcessingState.SUCCEEDED.value
@@ -233,7 +245,8 @@ def test_processing_service_runs_queued_job_with_vlm_client(
     assert processed.completed_at is not None
 
 
-def test_openrouter_vlm_client_sends_base64_image_and_extracts_description(
+@pytest.mark.asyncio
+async def test_openrouter_vlm_client_sends_base64_image_and_extracts_description(
     tmp_path: Path,
 ) -> None:
     captured: dict = {}
@@ -246,7 +259,7 @@ def test_openrouter_vlm_client_sends_base64_image_and_extracts_description(
             return {"choices": [{"message": {"content": "A red square."}}]}
 
     class FakeCompletions:
-        def create(self, model: str, messages: list[dict]):
+        async def create(self, model: str, messages: list[dict]):
             captured["model"] = model
             captured["messages"] = messages
             return FakeCompletion()
@@ -267,7 +280,7 @@ def test_openrouter_vlm_client_sends_base64_image_and_extracts_description(
         openai_client=FakeOpenAIClient(),
     )
 
-    description, raw_response = client.describe_image(image_path, "image/png")
+    description, raw_response = await client.describe_image(image_path, "image/png")
 
     assert description == "A red square."
     assert raw_response == {"choices": [{"message": {"content": "A red square."}}]}
