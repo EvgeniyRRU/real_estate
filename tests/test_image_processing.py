@@ -16,8 +16,8 @@ from app.models.upload import Upload
 from app.services.image_processing import (
     ImageProcessingService,
     InvalidImageProcessingTransitionError,
-    OpenRouterVLMClient,
 )
+from app.services.vlm import OpenRouterVLMClient
 
 
 def test_create_processing_job_for_upload_returns_queued_job() -> None:
