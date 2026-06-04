@@ -59,8 +59,8 @@ class OpenRouterVLMClient:
                 created for the configured OpenRouter base URL.
 
         """
-        self.settings = settings
-        self.openai_client = openai_client
+        self._settings = settings
+        self._openai_client = openai_client
 
     async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
         """
@@ -86,26 +86,26 @@ class OpenRouterVLMClient:
                 completions response shape.
 
         """
-        if not self.settings.openrouter_api_key:
+        if not self._settings.openrouter_api_key:
             error_message = "OPENROUTER_API_KEY is required to process images"
             raise ValueError(error_message)
 
         image_bytes = await anyio.Path(image_path).read_bytes()
         encoded_image = base64.b64encode(image_bytes).decode("ascii")
         data_url = f"data:{content_type};base64,{encoded_image}"
-        client = self.openai_client or AsyncOpenAI(
-            base_url=self.settings.openrouter_base_url,
-            api_key=self.settings.openrouter_api_key,
+        client = self._openai_client or AsyncOpenAI(
+            base_url=self._settings.openrouter_base_url,
+            api_key=self._settings.openrouter_api_key,
         )
         response = await client.chat.completions.create(
-            model=self.settings.openrouter_vlm_model,
+            model=self._settings.openrouter_vlm_model,
             messages=[
                 {
                     "role": "user",
                     "content": [
                         {
                             "type": "text",
-                            "text": self.settings.vlm_description_prompt,
+                            "text": self._settings.vlm_description_prompt,
                         },
                         {
                             "type": "image_url",

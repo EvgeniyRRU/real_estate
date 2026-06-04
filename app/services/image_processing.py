@@ -56,9 +56,9 @@ class ImageProcessingService:
                 provided settings.
 
         """
-        self.db = db
-        self.settings = settings
-        self.vlm_client = vlm_client or OpenRouterVLMClient(settings=settings)
+        self._db = db
+        self._settings = settings
+        self._vlm_client = vlm_client or OpenRouterVLMClient(settings=settings)
 
     async def create_job(self, upload_id: int) -> ImageProcessingJob | None:
         """
@@ -77,7 +77,7 @@ class ImageProcessingService:
                 committing, or refreshing the new job.
 
         """
-        upload = await self.db.get(Upload, upload_id)
+        upload = await self._db.get(Upload, upload_id)
         if upload is None:
             return None
 
@@ -86,14 +86,14 @@ class ImageProcessingService:
             upload_id=upload.id,
             state=ImageProcessingState.QUEUED.value,
             provider="openrouter",
-            model=self.settings.openrouter_vlm_model,
-            prompt=self.settings.vlm_description_prompt,
+            model=self._settings.openrouter_vlm_model,
+            prompt=self._settings.vlm_description_prompt,
             created_at=now,
             updated_at=now,
         )
-        self.db.add(job)
-        await self.db.commit()
-        await self.db.refresh(job)
+        self._db.add(job)
+        await self._db.commit()
+        await self._db.refresh(job)
         return job
 
     async def get_job(self, job_id: int) -> ImageProcessingJob | None:
@@ -109,7 +109,7 @@ class ImageProcessingService:
             otherwise ``None``.
 
         """
-        return await self.db.get(ImageProcessingJob, job_id)
+        return await self._db.get(ImageProcessingJob, job_id)
 
     async def list_jobs_for_upload(self, upload_id: int) -> list[ImageProcessingJob] | None:
         """
@@ -127,11 +127,11 @@ class ImageProcessingService:
             or ``None`` when no upload exists for ``upload_id``.
 
         """
-        upload = await self.db.get(Upload, upload_id)
+        upload = await self._db.get(Upload, upload_id)
         if upload is None:
             return None
 
-        jobs = await self.db.scalars(
+        jobs = await self._db.scalars(
             select(ImageProcessingJob)
             .where(ImageProcessingJob.upload_id == upload_id)
             .order_by(ImageProcessingJob.created_at.desc(), ImageProcessingJob.id.desc())
@@ -168,7 +168,7 @@ class ImageProcessingService:
 
         await self.mark_processing(job)
         try:
-            description, raw_response = await self.vlm_client.describe_image(
+            description, raw_response = await self._vlm_client.describe_image(
                 image_path=Path(job.upload.file_path),
                 content_type=job.upload.content_type,
             )
@@ -207,8 +207,8 @@ class ImageProcessingService:
         job.state = ImageProcessingState.PROCESSING.value
         job.started_at = now
         job.updated_at = now
-        await self.db.commit()
-        await self.db.refresh(job)
+        await self._db.commit()
+        await self._db.refresh(job)
         return job
 
     async def mark_succeeded(
@@ -247,8 +247,8 @@ class ImageProcessingService:
         job.error_message = None
         job.completed_at = now
         job.updated_at = now
-        await self.db.commit()
-        await self.db.refresh(job)
+        await self._db.commit()
+        await self._db.refresh(job)
         return job
 
     async def mark_failed(
@@ -282,12 +282,12 @@ class ImageProcessingService:
         job.error_message = error_message
         job.completed_at = now
         job.updated_at = now
-        await self.db.commit()
-        await self.db.refresh(job)
+        await self._db.commit()
+        await self._db.refresh(job)
         return job
 
     async def _get_job_with_upload(self, job_id: int) -> ImageProcessingJob | None:
-        return await self.db.get(
+        return await self._db.get(
             ImageProcessingJob,
             job_id,
             options=(selectinload(ImageProcessingJob.upload),),

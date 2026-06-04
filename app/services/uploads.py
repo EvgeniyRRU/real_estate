@@ -39,8 +39,8 @@ class UploadService:
                 upload directory path.
 
         """
-        self.db = db
-        self.upload_dir = Path(settings.upload_dir)
+        self._db = db
+        self._upload_dir = Path(settings.upload_dir)
 
     async def save(self, file: UploadFile) -> Upload:
         """
@@ -73,9 +73,9 @@ class UploadService:
         original_filename = file.filename or "upload"
         suffix = Path(original_filename).suffix
         stored_filename = f"{uuid4().hex}{suffix}"
-        file_path = self.upload_dir / stored_filename
+        file_path = self._upload_dir / stored_filename
 
-        await anyio.Path(self.upload_dir).mkdir(parents=True, exist_ok=True)
+        await anyio.Path(self._upload_dir).mkdir(parents=True, exist_ok=True)
         await file.seek(0)
         data = await file.read()
         if not data:
@@ -91,7 +91,7 @@ class UploadService:
             content_type=file.content_type or "application/octet-stream",
             size_bytes=len(data),
         )
-        self.db.add(upload)
-        await self.db.commit()
-        await self.db.refresh(upload)
+        self._db.add(upload)
+        await self._db.commit()
+        await self._db.refresh(upload)
         return upload
