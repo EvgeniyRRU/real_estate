@@ -1,30 +1,35 @@
-from fastapi.testclient import TestClient
+import pytest
+from httpx import ASGITransport, AsyncClient
 
 from app.db.session import get_db
 from app.main import app
 
 
-def test_ping_returns_liveness_status() -> None:
-    response = TestClient(app).get("/api/v1/ping")
+@pytest.mark.asyncio
+async def test_ping_returns_liveness_status() -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        response = await client.get("/api/v1/ping")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
-def test_ready_returns_ready_when_database_query_succeeds() -> None:
+@pytest.mark.asyncio
+async def test_ready_returns_ready_when_database_query_succeeds() -> None:
     class FakeSession:
-        def execute(self, statement: object) -> None:
+        async def execute(self, statement: object) -> None:
             return None
 
-        def close(self) -> None:
+        async def close(self) -> None:
             return None
 
-    def override_get_db():
+    async def override_get_db():
         yield FakeSession()
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        response = TestClient(app).get("/api/v1/ready")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/ready")
     finally:
         app.dependency_overrides.clear()
 
@@ -32,20 +37,22 @@ def test_ready_returns_ready_when_database_query_succeeds() -> None:
     assert response.json() == {"status": "ready"}
 
 
-def test_ready_returns_503_when_database_query_fails() -> None:
+@pytest.mark.asyncio
+async def test_ready_returns_503_when_database_query_fails() -> None:
     class FakeSession:
-        def execute(self, statement: object) -> None:
+        async def execute(self, statement: object) -> None:
             raise RuntimeError("database unavailable")
 
-        def close(self) -> None:
+        async def close(self) -> None:
             return None
 
-    def override_get_db():
+    async def override_get_db():
         yield FakeSession()
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        response = TestClient(app).get("/api/v1/ready")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/ready")
     finally:
         app.dependency_overrides.clear()
 

@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+import pytest
+from httpx import ASGITransport, AsyncClient
 
 from app.api.v1.uploads import get_upload_service
 from app.core.config import Settings, get_settings
@@ -8,9 +9,10 @@ from app.db.session import get_db
 from app.main import app
 
 
-def test_upload_stores_image_and_returns_metadata(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_upload_stores_image_and_returns_metadata(tmp_path: Path) -> None:
     class FakeService:
-        def save(self, file):
+        async def save(self, file):
             return {
                 "id": 1,
                 "original_filename": "avatar.png",
@@ -23,10 +25,11 @@ def test_upload_stores_image_and_returns_metadata(tmp_path: Path) -> None:
 
     app.dependency_overrides[get_upload_service] = lambda: FakeService()
     try:
-        response = TestClient(app).post(
-            "/api/v1/upload",
-            files={"file": ("avatar.png", b"\x89PNGdata", "image/png")},
-        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.post(
+                "/api/v1/upload",
+                files={"file": ("avatar.png", b"\x89PNGdata", "image/png")},
+            )
     finally:
         app.dependency_overrides.clear()
 
@@ -36,44 +39,48 @@ def test_upload_stores_image_and_returns_metadata(tmp_path: Path) -> None:
     assert response.json()["size_bytes"] == 8
 
 
-def test_upload_rejects_non_image_file() -> None:
-    response = TestClient(app).post(
-        "/api/v1/upload",
-        files={"file": ("notes.txt", b"hello", "text/plain")},
-    )
+@pytest.mark.asyncio
+async def test_upload_rejects_non_image_file() -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        response = await client.post(
+            "/api/v1/upload",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+        )
 
     assert response.status_code == 415
     assert response.json() == {"detail": "Only image uploads are supported"}
 
 
-def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Path) -> None:
     class FakeSession:
         def add(self, upload) -> None:
             self.upload = upload
 
-        def commit(self) -> None:
+        async def commit(self) -> None:
             return None
 
-        def refresh(self, upload) -> None:
+        async def refresh(self, upload) -> None:
             upload.id = 7
             upload.created_at = "2026-05-23T00:00:00Z"
 
-        def close(self) -> None:
+        async def close(self) -> None:
             return None
 
-    def override_get_db():
+    async def override_get_db():
         yield FakeSession()
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_settings] = lambda: Settings(
-        database_url="postgresql+psycopg://postgres:postgres@localhost:5432/test",
-        upload_dir=str(tmp_path),
+        DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
+        UPLOAD_DIR=str(tmp_path),
     )
     try:
-        response = TestClient(app).post(
-            "/api/v1/upload",
-            files={"file": ("avatar.png", b"\x89PNGdata", "image/png")},
-        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.post(
+                "/api/v1/upload",
+                files={"file": ("avatar.png", b"\x89PNGdata", "image/png")},
+            )
     finally:
         app.dependency_overrides.clear()
 

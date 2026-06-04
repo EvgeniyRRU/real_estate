@@ -1,31 +1,88 @@
+"""Upload persistence and filesystem storage helpers."""
+
 from pathlib import Path
 from uuid import uuid4
 
+import anyio
 from fastapi import UploadFile
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.models.upload import Upload
 
 
 class UploadService:
-    def __init__(self, db: Session, settings: Settings) -> None:
-        self.db = db
-        self.upload_dir = Path(settings.upload_dir)
+    """
+    Service for storing uploaded files and recording upload metadata.
 
-    def save(self, file: UploadFile) -> Upload:
+    The service coordinates two parts of the upload workflow: writing the
+    incoming file bytes to the configured upload directory and creating the
+    matching ``Upload`` database row. Route handlers should delegate upload
+    business logic here so API modules can stay focused on request and response
+    handling.
+
+    Attributes:
+        db (AsyncSession): SQLAlchemy session used to persist and refresh upload
+            metadata records.
+        upload_dir (Path): Directory where uploaded file bytes are stored.
+
+    """
+
+    def __init__(self, db: AsyncSession, settings: Settings) -> None:
+        """
+        Initialize the upload service.
+
+        Args:
+            db (AsyncSession): SQLAlchemy session used for creating and committing
+                ``Upload`` model instances.
+            settings (Settings): Application settings containing the configured
+                upload directory path.
+
+        """
+        self._db = db
+        self._upload_dir = Path(settings.upload_dir)
+
+    async def save(self, file: UploadFile) -> Upload:
+        """
+        Store an uploaded file and persist its metadata.
+
+        The uploaded file is read from the beginning, written to the configured
+        upload directory with a generated UUID-based filename, and represented
+        by a committed ``Upload`` database record. The original filename is kept
+        for metadata purposes, while the stored filename is generated to avoid
+        collisions between uploads that share the same client-provided name.
+
+        Args:
+            file (UploadFile): FastAPI upload object containing the file stream,
+                optional client-provided filename, and optional content type.
+
+        Returns:
+            Upload: The committed and refreshed SQLAlchemy ``Upload`` instance
+            containing the original filename, generated stored filename, saved
+            filesystem path, content type, and byte size.
+
+        Raises:
+            ValueError: If the uploaded file stream is empty after rewinding and
+                reading it from the beginning.
+            OSError: If the upload directory cannot be created or the file bytes
+                cannot be written to disk.
+            SQLAlchemyError: If the database transaction fails while adding,
+                committing, or refreshing the upload metadata record.
+
+        """
         original_filename = file.filename or "upload"
         suffix = Path(original_filename).suffix
         stored_filename = f"{uuid4().hex}{suffix}"
-        file_path = self.upload_dir / stored_filename
+        file_path = self._upload_dir / stored_filename
 
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
-        file.file.seek(0)
-        data = file.file.read()
+        await anyio.Path(self._upload_dir).mkdir(parents=True, exist_ok=True)
+        await file.seek(0)
+        data = await file.read()
         if not data:
-            raise ValueError("empty upload")
+            error_message = "empty upload"
+            raise ValueError(error_message)
 
-        file_path.write_bytes(data)
+        await anyio.Path(file_path).write_bytes(data)
 
         upload = Upload(
             original_filename=original_filename,
@@ -34,7 +91,7 @@ class UploadService:
             content_type=file.content_type or "application/octet-stream",
             size_bytes=len(data),
         )
-        self.db.add(upload)
-        self.db.commit()
-        self.db.refresh(upload)
+        self._db.add(upload)
+        await self._db.commit()
+        await self._db.refresh(upload)
         return upload
