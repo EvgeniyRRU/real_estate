@@ -21,6 +21,9 @@ from app.services.image_processing import (
 from app.services.vlm import OpenRouterVLMClient
 
 
+DUMMY_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/unused"
+
+
 @pytest.mark.asyncio
 async def test_create_processing_job_for_upload_returns_queued_job() -> None:
     class FakeService:
@@ -140,16 +143,18 @@ async def test_read_missing_processing_job_returns_404() -> None:
 
 
 @pytest_asyncio.fixture()
-async def db_session(tmp_path: Path) -> AsyncGenerator[AsyncSession]:
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.sqlite3'}")
+async def db_session(postgres_database_url: str) -> AsyncGenerator[AsyncSession]:
+    engine = create_async_engine(postgres_database_url)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
-    async with session_factory() as session:
-        yield session
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
+    try:
+        async with session_factory() as session:
+            yield session
+    finally:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
 
 
 async def create_upload(db: AsyncSession, tmp_path: Path) -> Upload:
@@ -177,7 +182,7 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
     service = ImageProcessingService(
         db=db_session,
         settings=Settings(
-            DATABASE_URL="sqlite:///unused",
+            DATABASE_URL=DUMMY_DATABASE_URL,
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
             VLM_DESCRIPTION_PROMPT="Describe the image.",
         ),
@@ -202,7 +207,7 @@ async def test_processing_service_rejects_invalid_transition(
     upload = await create_upload(db_session, tmp_path)
     service = ImageProcessingService(
         db=db_session,
-        settings=Settings(DATABASE_URL="sqlite:///unused"),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
     )
     job = await service.create_job(upload.id)
     assert job is not None
@@ -229,7 +234,7 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
     upload = await create_upload(db_session, tmp_path)
     service = ImageProcessingService(
         db=db_session,
-        settings=Settings(DATABASE_URL="sqlite:///unused"),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
         vlm_client=FakeVLMClient(),
     )
     job = await service.create_job(upload.id)
@@ -271,7 +276,7 @@ async def test_openrouter_vlm_client_sends_base64_image_and_extracts_description
     image_path.write_bytes(b"\x89PNGdata")
     client = OpenRouterVLMClient(
         settings=Settings(
-            DATABASE_URL="sqlite:///unused",
+            DATABASE_URL=DUMMY_DATABASE_URL,
             OPENROUTER_API_KEY="test-key",
             OPENROUTER_BASE_URL="https://openrouter.ai/api/v1",
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
