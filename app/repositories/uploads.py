@@ -18,7 +18,7 @@ class AbstractUploadRepository(ABC):
     async def get(self, upload_id: int) -> Upload | None:
         """Return an upload by id when it exists."""
 
-        return await self.get(upload_id)
+        return await self._get(upload_id)
 
     @abstractmethod
     async def _add(self, upload: Upload) -> Upload:

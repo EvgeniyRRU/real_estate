@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 import sys
 from uuid import uuid4
@@ -6,13 +6,17 @@ from uuid import uuid4
 import docker
 from docker.errors import DockerException
 import pytest
+import pytest_asyncio
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.models.base import Base
 
 
 def _postgres_url(postgres: PostgresContainer, database: str | None = None) -> str:
@@ -57,3 +61,18 @@ def postgres_database_url(postgres_container: PostgresContainer) -> Generator[st
             )
             connection.execute(text(f'DROP DATABASE IF EXISTS "{database_name}"'))
         admin_engine.dispose()
+
+
+@pytest_asyncio.fixture()
+async def db_session(postgres_database_url: str) -> AsyncGenerator[AsyncSession]:
+    engine = create_async_engine(postgres_database_url)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            yield session
+    finally:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
