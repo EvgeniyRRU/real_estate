@@ -4,13 +4,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
-
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
-from app.models.upload import Upload
+from app.repositories.image_processing import AbstractImageProcessingJobRepository
+from app.repositories.uploads import AbstractUploadRepository
 from app.services.vlm import OpenRouterVLMClient, VLMClient
 
 
@@ -28,8 +25,10 @@ class ImageProcessingService:
     messages in the database.
 
     Attributes:
-        db (AsyncSession): SQLAlchemy session used to load uploads and persist image
-            processing job records.
+        uploads (AbstractUploadRepository): Persistence boundary used to load
+            upload records.
+        jobs (AbstractImageProcessingJobRepository): Persistence boundary used
+            to create, load, list, and update image processing jobs.
         settings (Settings): Application settings used for provider, model, and
             prompt values.
         vlm_client (VLMClient): Client used to generate descriptions from stored
@@ -39,7 +38,8 @@ class ImageProcessingService:
 
     def __init__(
         self,
-        db: AsyncSession,
+        uploads: AbstractUploadRepository,
+        jobs: AbstractImageProcessingJobRepository,
         settings: Settings,
         vlm_client: VLMClient | None = None,
     ) -> None:
@@ -47,8 +47,9 @@ class ImageProcessingService:
         Initialize the image processing service.
 
         Args:
-            db (AsyncSession): SQLAlchemy session used for all upload and job
-                persistence operations.
+            uploads (AbstractUploadRepository): Repository used to load uploads.
+            jobs (AbstractImageProcessingJobRepository): Repository used for
+                image processing jobs.
             settings (Settings): Application settings containing OpenRouter and
                 prompt configuration.
             vlm_client (VLMClient | None): Optional VLM client implementation.
@@ -56,7 +57,8 @@ class ImageProcessingService:
                 provided settings.
 
         """
-        self._db = db
+        self._uploads = uploads
+        self._jobs = jobs
         self._settings = settings
         self._vlm_client = vlm_client or OpenRouterVLMClient(settings=settings)
 
@@ -77,7 +79,7 @@ class ImageProcessingService:
                 committing, or refreshing the new job.
 
         """
-        upload = await self._db.get(Upload, upload_id)
+        upload = await self._uploads.get(upload_id)
         if upload is None:
             return None
 
@@ -91,10 +93,7 @@ class ImageProcessingService:
             created_at=now,
             updated_at=now,
         )
-        self._db.add(job)
-        await self._db.commit()
-        await self._db.refresh(job)
-        return job
+        return await self._jobs.add(job)
 
     async def get_job(self, job_id: int) -> ImageProcessingJob | None:
         """
@@ -109,7 +108,7 @@ class ImageProcessingService:
             otherwise ``None``.
 
         """
-        return await self._db.get(ImageProcessingJob, job_id)
+        return await self._jobs.get(job_id)
 
     async def list_jobs_for_upload(self, upload_id: int) -> list[ImageProcessingJob] | None:
         """
@@ -127,16 +126,11 @@ class ImageProcessingService:
             or ``None`` when no upload exists for ``upload_id``.
 
         """
-        upload = await self._db.get(Upload, upload_id)
+        upload = await self._uploads.get(upload_id)
         if upload is None:
             return None
 
-        jobs = await self._db.scalars(
-            select(ImageProcessingJob)
-            .where(ImageProcessingJob.upload_id == upload_id)
-            .order_by(ImageProcessingJob.created_at.desc(), ImageProcessingJob.id.desc())
-        )
-        return list(jobs)
+        return await self._jobs.list_for_upload(upload_id)
 
     async def process_job(self, job_id: int) -> ImageProcessingJob | None:
         """
@@ -207,9 +201,7 @@ class ImageProcessingService:
         job.state = ImageProcessingState.PROCESSING.value
         job.started_at = now
         job.updated_at = now
-        await self._db.commit()
-        await self._db.refresh(job)
-        return job
+        return await self._jobs.save(job)
 
     async def mark_succeeded(
         self,
@@ -247,9 +239,7 @@ class ImageProcessingService:
         job.error_message = None
         job.completed_at = now
         job.updated_at = now
-        await self._db.commit()
-        await self._db.refresh(job)
-        return job
+        return await self._jobs.save(job)
 
     async def mark_failed(
         self,
@@ -282,16 +272,10 @@ class ImageProcessingService:
         job.error_message = error_message
         job.completed_at = now
         job.updated_at = now
-        await self._db.commit()
-        await self._db.refresh(job)
-        return job
+        return await self._jobs.save(job)
 
     async def _get_job_with_upload(self, job_id: int) -> ImageProcessingJob | None:
-        return await self._db.get(
-            ImageProcessingJob,
-            job_id,
-            options=(selectinload(ImageProcessingJob.upload),),
-        )
+        return await self._jobs.get_with_upload(job_id)
 
     def _ensure_transition(
         self,

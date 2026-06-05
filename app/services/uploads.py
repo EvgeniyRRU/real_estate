@@ -5,10 +5,10 @@ from uuid import uuid4
 
 import anyio
 from fastapi import UploadFile
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.models.upload import Upload
+from app.repositories.uploads import AbstractUploadRepository
 
 
 class UploadService:
@@ -22,24 +22,24 @@ class UploadService:
     handling.
 
     Attributes:
-        db (AsyncSession): SQLAlchemy session used to persist and refresh upload
-            metadata records.
+        uploads (AbstractUploadRepository): Persistence boundary used to store
+            upload metadata records.
         upload_dir (Path): Directory where uploaded file bytes are stored.
 
     """
 
-    def __init__(self, db: AsyncSession, settings: Settings) -> None:
+    def __init__(self, uploads: AbstractUploadRepository, settings: Settings) -> None:
         """
         Initialize the upload service.
 
         Args:
-            db (AsyncSession): SQLAlchemy session used for creating and committing
+            uploads (AbstractUploadRepository): Repository used for persisting
                 ``Upload`` model instances.
             settings (Settings): Application settings containing the configured
                 upload directory path.
 
         """
-        self._db = db
+        self._uploads = uploads
         self._upload_dir = Path(settings.upload_dir)
 
     async def save(self, file: UploadFile) -> Upload:
@@ -91,7 +91,4 @@ class UploadService:
             content_type=file.content_type or "application/octet-stream",
             size_bytes=len(data),
         )
-        self._db.add(upload)
-        await self._db.commit()
-        await self._db.refresh(upload)
-        return upload
+        return await self._uploads.add(upload)

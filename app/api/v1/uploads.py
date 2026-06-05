@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.repositories.uploads import AbstractUploadRepository, SqlAlchemyUploadRepository
 from app.schemas.upload import UploadRead
 from app.services.uploads import UploadService
 
@@ -14,8 +15,18 @@ DatabaseDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
-def get_upload_service(db: DatabaseDep, settings: SettingsDep) -> UploadService:
-    return UploadService(db=db, settings=settings)
+def get_upload_repository(db: DatabaseDep) -> AbstractUploadRepository:
+    return SqlAlchemyUploadRepository(db)
+
+
+UploadRepositoryDep = Annotated[
+    AbstractUploadRepository,
+    Depends(get_upload_repository),
+]
+
+
+def get_upload_service(uploads: UploadRepositoryDep, settings: SettingsDep) -> UploadService:
+    return UploadService(uploads=uploads, settings=settings)
 
 
 UploadServiceDep = Annotated[UploadService, Depends(get_upload_service)]

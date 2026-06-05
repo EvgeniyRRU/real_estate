@@ -1,4 +1,5 @@
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,12 @@ from app.core.config import Settings
 from app.main import app
 from app.models.base import Base
 from app.models.image_processing import (
+    ImageProcessingJob,
     ImageProcessingState,
 )
 from app.models.upload import Upload
+from app.repositories.image_processing import SqlAlchemyImageProcessingJobRepository
+from app.repositories.uploads import SqlAlchemyUploadRepository
 from app.services.image_processing import (
     ImageProcessingService,
     InvalidImageProcessingTransitionError,
@@ -175,12 +179,33 @@ async def create_upload(db: AsyncSession, tmp_path: Path) -> Upload:
 
 @pytest.mark.asyncio
 async def test_processing_service_creates_queued_jobs_for_existing_upload(
-    db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
-    upload = await create_upload(db_session, tmp_path)
+    upload = Upload(
+        id=7,
+        original_filename="image.png",
+        stored_filename="stored-image.png",
+        file_path=str(tmp_path / "image.png"),
+        content_type="image/png",
+        size_bytes=8,
+    )
+
+    class FakeUploadRepository:
+        async def get(self, upload_id: int) -> Upload | None:
+            return upload if upload_id == upload.id else None
+
+    class FakeJobRepository:
+        def __init__(self) -> None:
+            self.next_id = 1
+
+        async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            job.id = self.next_id
+            self.next_id += 1
+            return job
+
     service = ImageProcessingService(
-        db=db_session,
+        uploads=FakeUploadRepository(),
+        jobs=FakeJobRepository(),
         settings=Settings(
             DATABASE_URL=DUMMY_DATABASE_URL,
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
@@ -201,12 +226,32 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
 
 @pytest.mark.asyncio
 async def test_processing_service_rejects_invalid_transition(
-    db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
-    upload = await create_upload(db_session, tmp_path)
+    upload = Upload(
+        id=7,
+        original_filename="image.png",
+        stored_filename="stored-image.png",
+        file_path=str(tmp_path / "image.png"),
+        content_type="image/png",
+        size_bytes=8,
+    )
+
+    class FakeUploadRepository:
+        async def get(self, upload_id: int) -> Upload | None:
+            return upload if upload_id == upload.id else None
+
+    class FakeJobRepository:
+        async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            job.id = 1
+            return job
+
+        async def save(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            return job
+
     service = ImageProcessingService(
-        db=db_session,
+        uploads=FakeUploadRepository(),
+        jobs=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
     )
     job = await service.create_job(upload.id)
@@ -222,7 +267,6 @@ async def test_processing_service_rejects_invalid_transition(
 
 @pytest.mark.asyncio
 async def test_processing_service_runs_queued_job_with_vlm_client(
-    db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
     class FakeVLMClient:
@@ -231,9 +275,44 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
             assert content_type == "image/png"
             return "A tiny PNG image.", {"choices": [{"message": {"content": "A tiny PNG image."}}]}
 
-    upload = await create_upload(db_session, tmp_path)
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"\x89PNGdata")
+    upload = Upload(
+        id=7,
+        original_filename="image.png",
+        stored_filename="stored-image.png",
+        file_path=str(image_path),
+        content_type="image/png",
+        size_bytes=8,
+    )
+
+    class FakeUploadRepository:
+        async def get(self, upload_id: int) -> Upload | None:
+            return upload if upload_id == upload.id else None
+
+    class FakeJobRepository:
+        def __init__(self) -> None:
+            self.job: ImageProcessingJob | None = None
+
+        async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            job.id = 1
+            job.upload = upload
+            self.job = job
+            return job
+
+        async def get_with_upload(self, job_id: int) -> ImageProcessingJob | None:
+            if self.job is None or job_id != self.job.id:
+                return None
+            self.job.upload = upload
+            return self.job
+
+        async def save(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            self.job = job
+            return job
+
     service = ImageProcessingService(
-        db=db_session,
+        uploads=FakeUploadRepository(),
+        jobs=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
         vlm_client=FakeVLMClient(),
     )
@@ -248,6 +327,154 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
     assert processed.raw_response == {"choices": [{"message": {"content": "A tiny PNG image."}}]}
     assert processed.started_at is not None
     assert processed.completed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_processing_service_marks_job_failed_when_vlm_client_raises(tmp_path: Path) -> None:
+    class FakeVLMClient:
+        async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, dict]:
+            error_message = "provider unavailable"
+            raise RuntimeError(error_message)
+
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"\x89PNGdata")
+    upload = Upload(
+        id=7,
+        original_filename="image.png",
+        stored_filename="stored-image.png",
+        file_path=str(image_path),
+        content_type="image/png",
+        size_bytes=8,
+    )
+    job = ImageProcessingJob(
+        id=11,
+        upload_id=upload.id,
+        state=ImageProcessingState.QUEUED.value,
+        provider="openrouter",
+        model="openai/gpt-4.1-mini",
+        prompt="Describe the image.",
+    )
+    job.upload = upload
+
+    class FakeUploadRepository:
+        async def get(self, upload_id: int) -> Upload | None:
+            return upload if upload_id == upload.id else None
+
+    class FakeJobRepository:
+        async def get_with_upload(self, job_id: int) -> ImageProcessingJob | None:
+            return job if job_id == job.id else None
+
+        async def save(self, saved_job: ImageProcessingJob) -> ImageProcessingJob:
+            return saved_job
+
+    service = ImageProcessingService(
+        uploads=FakeUploadRepository(),
+        jobs=FakeJobRepository(),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
+        vlm_client=FakeVLMClient(),
+    )
+
+    processed = await service.process_job(job.id)
+
+    assert processed is not None
+    assert processed.state == ImageProcessingState.FAILED.value
+    assert processed.error_message == "provider unavailable"
+    assert processed.completed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_processing_service_returns_none_when_upload_is_missing() -> None:
+    class FakeUploadRepository:
+        async def get(self, upload_id: int) -> None:
+            return None
+
+    class FakeJobRepository:
+        async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            pytest.fail("jobs should not be persisted when upload is missing")
+
+    service = ImageProcessingService(
+        uploads=FakeUploadRepository(),
+        jobs=FakeJobRepository(),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
+    )
+
+    assert await service.create_job(404) is None
+
+
+@pytest.mark.asyncio
+async def test_processing_service_lists_none_when_upload_is_missing() -> None:
+    class FakeUploadRepository:
+        async def get(self, upload_id: int) -> None:
+            return None
+
+    class FakeJobRepository:
+        async def list_for_upload(self, upload_id: int) -> list[ImageProcessingJob]:
+            pytest.fail("jobs should not be listed when upload is missing")
+
+    service = ImageProcessingService(
+        uploads=FakeUploadRepository(),
+        jobs=FakeJobRepository(),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
+    )
+
+    assert await service.list_jobs_for_upload(404) is None
+
+
+@pytest.mark.asyncio
+async def test_sqlalchemy_repositories_persist_and_list_jobs_newest_first(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    upload_repo = SqlAlchemyUploadRepository(db_session)
+    job_repo = SqlAlchemyImageProcessingJobRepository(db_session)
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"\x89PNGdata")
+    upload = await upload_repo.add(
+        Upload(
+            original_filename="image.png",
+            stored_filename="stored-image.png",
+            file_path=str(image_path),
+            content_type="image/png",
+            size_bytes=8,
+        )
+    )
+    now = datetime.now(UTC)
+    older = await job_repo.add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.QUEUED.value,
+            provider="openrouter",
+            model="openai/gpt-4.1-mini",
+            prompt="Describe the image.",
+            created_at=now - timedelta(minutes=1),
+            updated_at=now - timedelta(minutes=1),
+        )
+    )
+    newer = await job_repo.add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.FAILED.value,
+            provider="openrouter",
+            model="openai/gpt-4.1-mini",
+            prompt="Describe the image.",
+            error_message="provider error",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+    loaded_upload = await upload_repo.get(upload.id)
+    loaded_job = await job_repo.get(newer.id)
+    loaded_with_upload = await job_repo.get_with_upload(newer.id)
+    jobs = await job_repo.list_for_upload(upload.id)
+
+    assert loaded_upload is not None
+    assert loaded_upload.id == upload.id
+    assert loaded_job is not None
+    assert loaded_job.id == newer.id
+    assert loaded_with_upload is not None
+    assert loaded_with_upload.upload.id == upload.id
+    assert [job.id for job in jobs] == [newer.id, older.id]
 
 
 @pytest.mark.asyncio
