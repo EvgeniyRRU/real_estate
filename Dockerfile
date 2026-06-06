@@ -14,6 +14,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
+COPY prompts ./prompts
 COPY pyproject.toml README.md ./
 
 RUN adduser --disabled-password --gecos "" appuser \

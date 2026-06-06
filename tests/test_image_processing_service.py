@@ -40,13 +40,15 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
             self.next_id += 1
             return job
 
+    prompt_path = tmp_path / "prompt.md"
+    prompt_path.write_text("Describe the image.", encoding="utf-8")
     service = ImageProcessingService(
         uploads=FakeUploadRepository(),
         jobs=FakeJobRepository(),
         settings=Settings(
             DATABASE_URL=DUMMY_DATABASE_URL,
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
-            VLM_DESCRIPTION_PROMPT="Describe the image.",
+            VLM_DESCRIPTION_PROMPT_PATH=prompt_path,
         ),
     )
 
@@ -59,6 +61,7 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
     assert second.state == ImageProcessingState.QUEUED.value
     assert first.upload_id == second.upload_id == upload.id
     assert first.id != second.id
+    assert first.prompt == second.prompt == "Describe the image."
 
 
 @pytest.mark.asyncio

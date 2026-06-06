@@ -33,13 +33,15 @@ async def test_openrouter_vlm_client_sends_base64_image_and_extracts_description
 
     image_path = tmp_path / "square.png"
     image_path.write_bytes(b"\x89PNGdata")
+    prompt_path = tmp_path / "prompt.md"
+    prompt_path.write_text("Describe the image.", encoding="utf-8")
     client = OpenRouterVLMClient(
         settings=Settings(
             DATABASE_URL=DUMMY_DATABASE_URL,
             OPENROUTER_API_KEY="test-key",
             OPENROUTER_BASE_URL="https://openrouter.ai/api/v1",
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
-            VLM_DESCRIPTION_PROMPT="Describe the image.",
+            VLM_DESCRIPTION_PROMPT_PATH=prompt_path,
         ),
         openai_client=FakeOpenAIClient(),
     )
