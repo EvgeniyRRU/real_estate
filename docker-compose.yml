@@ -1,6 +1,11 @@
 x-app-environment: &app-environment
   DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/diplome
   UPLOAD_DIR: /app/uploads
+  REDIS_URL: redis://redis:6379/0
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+  OPENROUTER_VLM_MODEL: ${OPENROUTER_VLM_MODEL:-openai/gpt-4.1-mini}
+  VLM_DESCRIPTION_PROMPT_PATH: ${VLM_DESCRIPTION_PROMPT_PATH:-prompts/vlm_description.md}
 
 services:
   web:
@@ -16,6 +21,23 @@ services:
       - uploads:/app/uploads
     depends_on:
       db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: uv run --no-sync arq app.worker.WorkerSettings
+    environment: *app-environment
+    volumes:
+      - .:/app
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   db:
@@ -34,6 +56,20 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
 volumes:
   postgres_data:
+  redis_data:
   uploads:

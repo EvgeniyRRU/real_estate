@@ -5,9 +5,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import anyio
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
 from app.core.config import Settings
+
+SERVER_ERROR_STATUS = 500
+
+
+class TransientVLMError(RuntimeError):
+    """Raised when a VLM request can reasonably be retried."""
 
 
 class VLMClient(Protocol):
@@ -97,24 +103,31 @@ class OpenRouterVLMClient:
             base_url=self._settings.openrouter_base_url,
             api_key=self._settings.openrouter_api_key,
         )
-        response = await client.chat.completions.create(
-            model=self._settings.openrouter_vlm_model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": self._settings.vlm_description_prompt,
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": data_url},
-                        },
-                    ],
-                },
-            ],
-        )
+        try:
+            response = await client.chat.completions.create(
+                model=self._settings.openrouter_vlm_model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": self._settings.vlm_description_prompt,
+                            },
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": data_url},
+                            },
+                        ],
+                    },
+                ],
+            )
+        except (APIConnectionError, APITimeoutError) as exc:
+            raise TransientVLMError(str(exc)) from exc
+        except APIStatusError as exc:
+            if exc.status_code in {408, 409, 429} or exc.status_code >= SERVER_ERROR_STATUS:
+                raise TransientVLMError(str(exc)) from exc
+            raise
         raw_response = response.model_dump(mode="json")
         description = response.choices[0].message.content
         if not isinstance(description, str) or not description:

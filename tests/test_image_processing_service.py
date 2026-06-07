@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from app.services.image_processing import (
     ImageProcessingService,
     InvalidImageProcessingTransitionError,
 )
+from app.services.vlm import TransientVLMError
 
 
 DUMMY_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/unused"
@@ -89,6 +91,64 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
     assert first.upload_id == second.upload_id == upload.id
     assert first.id != second.id
     assert first.prompt == second.prompt == "Describe the image."
+    assert first.attempt_count == second.attempt_count == 0
+    assert first.max_attempts == second.max_attempts == 3
+    assert first.next_attempt_at is not None
+
+
+@pytest.mark.asyncio
+async def test_processing_service_dispatches_created_job_best_effort(tmp_path: Path) -> None:
+    upload = Upload(
+        id=7,
+        original_filename="image.png",
+        stored_filename="stored-image.png",
+        file_path=str(tmp_path / "image.png"),
+        content_type="image/png",
+        size_bytes=8,
+    )
+
+    class FakeUploadRepository(FailingUploadRepository):
+        async def get(self, upload_id: int) -> Upload | None:
+            return upload
+
+    class FakeJobRepository(FailingJobRepository):
+        async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            job.id = 11
+            return job
+
+    class FakeDispatcher:
+        def __init__(self, should_fail: bool = False) -> None:
+            self.job_ids: list[int] = []
+            self.should_fail = should_fail
+
+        async def dispatch(self, job_id: int) -> None:
+            self.job_ids.append(job_id)
+            if self.should_fail:
+                raise RuntimeError("redis unavailable")
+
+    successful_dispatcher = FakeDispatcher()
+    failed_dispatcher = FakeDispatcher(should_fail=True)
+    successful_service = ImageProcessingService(
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
+        dispatcher=successful_dispatcher,
+    )
+    failed_service = ImageProcessingService(
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
+        dispatcher=failed_dispatcher,
+    )
+
+    successful_job = await successful_service.create_job(upload.id)
+    failed_job = await failed_service.create_job(upload.id)
+
+    assert successful_job is not None
+    assert failed_job is not None
+    assert successful_dispatcher.job_ids == [11]
+    assert failed_dispatcher.job_ids == [11]
+    assert failed_job.state == ImageProcessingState.QUEUED.value
 
 
 @pytest.mark.asyncio
@@ -247,6 +307,65 @@ async def test_processing_service_marks_job_failed_when_vlm_client_raises(tmp_pa
     assert processed.state == ImageProcessingState.FAILED.value
     assert processed.error_message == "provider unavailable"
     assert processed.completed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_processing_service_requeues_transient_failure_when_attempts_remain(tmp_path: Path) -> None:
+    class FakeVLMClient:
+        async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, dict]:
+            raise TransientVLMError("provider unavailable")
+
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"\x89PNGdata")
+    upload = Upload(
+        id=7,
+        original_filename="image.png",
+        stored_filename="stored-image.png",
+        file_path=str(image_path),
+        content_type="image/png",
+        size_bytes=8,
+    )
+    job = ImageProcessingJob(
+        id=11,
+        upload_id=upload.id,
+        state=ImageProcessingState.QUEUED.value,
+        provider="openrouter",
+        model="openai/gpt-4.1-mini",
+        prompt="Describe the image.",
+        attempt_count=0,
+        max_attempts=3,
+        next_attempt_at=datetime.now(UTC),
+    )
+    job.upload = upload
+
+    class FakeUploadRepository(FailingUploadRepository):
+        async def get(self, upload_id: int) -> Upload | None:
+            return upload
+
+    class FakeJobRepository(FailingJobRepository):
+        async def claim_due(self, job_id: int, now: datetime) -> ImageProcessingJob | None:
+            job.state = ImageProcessingState.PROCESSING.value
+            job.attempt_count += 1
+            return job
+
+        async def save(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            return job
+
+    service = ImageProcessingService(
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
+        settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
+        vlm_client=FakeVLMClient(),
+    )
+
+    processed = await service.process_job(job.id)
+
+    assert processed is not None
+    assert processed.state == ImageProcessingState.QUEUED.value
+    assert processed.attempt_count == 1
+    assert processed.error_message == "provider unavailable"
+    assert processed.next_attempt_at > datetime.now(UTC)
+    assert processed.completed_at is None
 
 
 @pytest.mark.asyncio

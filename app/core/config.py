@@ -20,13 +20,39 @@ class Settings(BaseSettings):
         default="openai/gpt-4.1-mini",
         alias="OPENROUTER_VLM_MODEL",
     )
+    redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    image_processing_max_attempts: int = Field(default=3, ge=1, alias="IMAGE_PROCESSING_MAX_ATTEMPTS")
+    image_processing_retry_initial_delay_seconds: int = Field(
+        default=10,
+        ge=1,
+        alias="IMAGE_PROCESSING_RETRY_INITIAL_DELAY_SECONDS",
+    )
+    image_processing_retry_max_delay_seconds: int = Field(
+        default=30,
+        ge=1,
+        alias="IMAGE_PROCESSING_RETRY_MAX_DELAY_SECONDS",
+    )
+    image_processing_reconcile_interval_seconds: int = Field(
+        default=5,
+        ge=1,
+        alias="IMAGE_PROCESSING_RECONCILE_INTERVAL_SECONDS",
+    )
+    image_processing_stale_timeout_seconds: int = Field(
+        default=600,
+        ge=1,
+        alias="IMAGE_PROCESSING_STALE_TIMEOUT_SECONDS",
+    )
     vlm_description_prompt_path: Path = Field(
         default=Path("prompts/vlm_description.md"),
         alias="VLM_DESCRIPTION_PROMPT_PATH",
     )
     _vlm_description_prompt: str = PrivateAttr()
 
-    model_config = SettingsConfigDict(populate_by_name=True)
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        populate_by_name=True,
+    )
 
     def model_post_init(self, context: object, /) -> None:
         try:

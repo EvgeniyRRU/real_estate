@@ -1,7 +1,10 @@
-.PHONY: web db-init db-revision db-upgrade db-downgrade test
+.PHONY: web worker db-init db-revision db-upgrade db-downgrade test
 
 web:
 	uv run fastapi dev
+
+worker:
+	uv run arq app.worker.WorkerSettings
 
 db-init: db-upgrade
 

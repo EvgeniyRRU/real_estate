@@ -24,6 +24,9 @@ async def test_create_processing_job_for_upload_returns_queued_job() -> None:
                 "updated_at": "2026-05-30T00:00:00Z",
                 "started_at": None,
                 "completed_at": None,
+                "attempt_count": 0,
+                "max_attempts": 3,
+                "next_attempt_at": "2026-05-30T00:00:00Z",
             }
 
     app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
@@ -76,6 +79,9 @@ async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
                     "updated_at": "2026-05-30T00:02:00Z",
                     "started_at": "2026-05-30T00:01:00Z",
                     "completed_at": "2026-05-30T00:02:00Z",
+                    "attempt_count": 1,
+                    "max_attempts": 3,
+                    "next_attempt_at": "2026-05-30T00:01:00Z",
                 },
                 {
                     "id": 11,
@@ -91,6 +97,9 @@ async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
                     "updated_at": "2026-05-30T00:00:00Z",
                     "started_at": None,
                     "completed_at": None,
+                    "attempt_count": 0,
+                    "max_attempts": 3,
+                    "next_attempt_at": "2026-05-30T00:00:00Z",
                 },
             ]
 
@@ -103,6 +112,24 @@ async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
 
     assert response.status_code == 200
     assert [job["id"] for job in response.json()] == [12, 11]
+
+
+@pytest.mark.asyncio
+async def test_list_processing_jobs_for_missing_upload_returns_404() -> None:
+    class FakeService:
+        async def list_jobs_for_upload(self, upload_id: int) -> None:
+            assert upload_id == 404
+            return None
+
+    app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/uploads/404/processing-jobs")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Upload not found"}
 
 
 @pytest.mark.asyncio

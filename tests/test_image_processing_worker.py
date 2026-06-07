@@ -1,0 +1,73 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.models.image_processing import ImageProcessingJob
+from app.worker import dispatch_job, process_image, reconcile_jobs
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, str]] = []
+
+    async def enqueue_job(self, function: str, job_id: int, _job_id: str) -> None:
+        self.calls.append((function, job_id, _job_id))
+
+
+@pytest.mark.asyncio
+async def test_dispatch_job_uses_deterministic_arq_job_id() -> None:
+    redis = FakeRedis()
+
+    await dispatch_job(redis, 17)
+
+    assert redis.calls == [("process_image", 17, "image-processing:17")]
+
+
+@pytest.mark.asyncio
+async def test_process_image_uses_worker_service_factory() -> None:
+    processed: list[int] = []
+
+    class FakeService:
+        async def process_job(self, job_id: int) -> None:
+            processed.append(job_id)
+
+    async def service_factory():
+        yield FakeService()
+
+    await process_image({"service_factory": service_factory}, 17)
+
+    assert processed == [17]
+
+
+@pytest.mark.asyncio
+async def test_reconcile_resets_stale_jobs_and_dispatches_due_jobs() -> None:
+    redis = FakeRedis()
+    now = datetime.now(UTC)
+    due = ImageProcessingJob(id=17)
+    another_due = ImageProcessingJob(id=18)
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.cutoff: datetime | None = None
+
+        async def reset_stale(self, cutoff: datetime, current_time: datetime) -> list[int]:
+            self.cutoff = cutoff
+            return [18]
+
+        async def list_due(self, current_time: datetime) -> list[ImageProcessingJob]:
+            return [due, another_due]
+
+    repository = FakeRepository()
+
+    await reconcile_jobs(
+        redis=redis,
+        jobs_repo=repository,
+        stale_timeout=timedelta(minutes=10),
+        now=now,
+    )
+
+    assert repository.cutoff == now - timedelta(minutes=10)
+    assert redis.calls == [
+        ("process_image", 17, "image-processing:17"),
+        ("process_image", 18, "image-processing:18"),
+    ]

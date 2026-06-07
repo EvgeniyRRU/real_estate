@@ -95,3 +95,87 @@ async def test_image_processing_job_repository_persists_lists_and_saves_jobs(
     assert loaded_with_upload.upload.id == upload.id
     assert [job.id for job in jobs] == [newer.id, older.id]
     assert saved.error_message == "updated provider error"
+
+
+@pytest.mark.asyncio
+async def test_image_processing_job_repository_claims_due_job_only_once(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    upload_repo = SqlAlchemyUploadRepository(db_session)
+    job_repo = SqlAlchemyImageProcessingJobRepository(db_session)
+    upload = await upload_repo.add(
+        Upload(
+            original_filename="image.png",
+            stored_filename="stored-image.png",
+            file_path=str(tmp_path / "image.png"),
+            content_type="image/png",
+            size_bytes=8,
+        )
+    )
+    now = datetime.now(UTC)
+    job = await job_repo.add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.QUEUED.value,
+            provider="openrouter",
+            model="openai/gpt-4.1-mini",
+            prompt="Describe the image.",
+            next_attempt_at=now,
+        )
+    )
+
+    first_claim = await job_repo.claim_due(job.id, now)
+    second_claim = await job_repo.claim_due(job.id, now)
+
+    assert first_claim is not None
+    assert first_claim.state == ImageProcessingState.PROCESSING.value
+    assert first_claim.attempt_count == 1
+    assert second_claim is None
+
+
+@pytest.mark.asyncio
+async def test_image_processing_job_repository_resets_stale_jobs_and_lists_due(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    upload_repo = SqlAlchemyUploadRepository(db_session)
+    job_repo = SqlAlchemyImageProcessingJobRepository(db_session)
+    upload = await upload_repo.add(
+        Upload(
+            original_filename="image.png",
+            stored_filename="stored-image.png",
+            file_path=str(tmp_path / "image.png"),
+            content_type="image/png",
+            size_bytes=8,
+        )
+    )
+    now = datetime.now(UTC)
+    stale = await job_repo.add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.PROCESSING.value,
+            provider="openrouter",
+            model="openai/gpt-4.1-mini",
+            prompt="Describe the image.",
+            updated_at=now - timedelta(minutes=20),
+            next_attempt_at=now - timedelta(minutes=20),
+        )
+    )
+    await job_repo.add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.QUEUED.value,
+            provider="openrouter",
+            model="openai/gpt-4.1-mini",
+            prompt="Describe the image.",
+            next_attempt_at=now + timedelta(minutes=5),
+        )
+    )
+
+    reset_ids = await job_repo.reset_stale(now - timedelta(minutes=10), now)
+    due_jobs = await job_repo.list_due(now)
+
+    assert reset_ids == [stale.id]
+    assert [job.id for job in due_jobs] == [stale.id]
+    assert due_jobs[0].state == ImageProcessingState.QUEUED.value

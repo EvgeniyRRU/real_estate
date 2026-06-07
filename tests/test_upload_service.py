@@ -53,6 +53,42 @@ async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+async def test_upload_service_uses_unique_stored_names_for_same_original_filename(
+    tmp_path: Path,
+) -> None:
+    class FakeUploadRepository(FailingUploadRepository):
+        async def add(self, upload: Upload) -> Upload:
+            return upload
+
+    service = UploadService(
+        uploads_repo=FakeUploadRepository(),
+        settings=Settings(
+            DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
+            UPLOAD_DIR=str(tmp_path),
+        ),
+    )
+    first = UploadFile(
+        file=BytesIO(b"first image"),
+        filename="photo.jpg",
+        headers=Headers({"content-type": "image/jpeg"}),
+    )
+    second = UploadFile(
+        file=BytesIO(b"second image"),
+        filename="photo.jpg",
+        headers=Headers({"content-type": "image/jpeg"}),
+    )
+
+    first_upload = await service.save(first)
+    second_upload = await service.save(second)
+
+    assert first_upload.original_filename == second_upload.original_filename == "photo.jpg"
+    assert first_upload.stored_filename != second_upload.stored_filename
+    assert first_upload.file_path != second_upload.file_path
+    assert Path(first_upload.file_path).read_bytes() == b"first image"
+    assert Path(second_upload.file_path).read_bytes() == b"second image"
+
+
+@pytest.mark.asyncio
 async def test_upload_service_rejects_empty_file(tmp_path: Path) -> None:
     class FakeUploadRepository(FailingUploadRepository):
         async def add(self, upload: Upload) -> Upload:

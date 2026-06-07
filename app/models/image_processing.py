@@ -68,5 +68,13 @@ class ImageProcessingJob(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+        index=True,
+    )
 
     upload = relationship("Upload", back_populates="processing_jobs")
