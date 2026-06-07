@@ -93,6 +93,18 @@ make worker
 
 If HTTPie returns `502 Bad Gateway` for a localhost endpoint while `curl` works,
 your system proxy settings are probably intercepting Python Requests traffic.
+
+Pass image paths and resource IDs explicitly to the HTTPie scripts. Each upload
+keeps its original filename as metadata and receives a unique UUID-based stored
+filename, so different images may safely use the same original filename.
+
+```bash
+docs/httpie/api/v1/upload/upload_image.sh docs/httpie/api/v1/upload/demo.jpeg
+docs/httpie/api/v1/image_processing/create_processing_job.sh 1
+
+docs/httpie/api/v1/upload/upload_image.sh docs/httpie/api/v1/upload/another.jpeg
+docs/httpie/api/v1/image_processing/create_processing_job.sh 2
+```
 Bypass proxies for loopback addresses when smoke testing:
 
 ```bash
