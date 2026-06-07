@@ -115,6 +115,24 @@ async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_processing_jobs_for_missing_upload_returns_404() -> None:
+    class FakeService:
+        async def list_jobs_for_upload(self, upload_id: int) -> None:
+            assert upload_id == 404
+            return None
+
+    app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/uploads/404/processing-jobs")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Upload not found"}
+
+
+@pytest.mark.asyncio
 async def test_read_missing_processing_job_returns_404() -> None:
     class FakeService:
         async def get_job(self, job_id: int) -> None:
