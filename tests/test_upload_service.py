@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 
@@ -7,16 +8,25 @@ from starlette.datastructures import Headers
 
 from app.core.config import Settings
 from app.models.upload import Upload
+from app.repositories.uploads import AbstractUploadRepository
 from app.services.uploads import UploadService
+
+
+class FailingUploadRepository(AbstractUploadRepository):
+    async def _add(self, upload: Upload) -> Upload:
+        pytest.fail("unexpected upload repository add")
+
+    async def _get(self, upload_id: int) -> Upload | None:
+        pytest.fail("unexpected upload repository get")
 
 
 @pytest.mark.asyncio
 async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Path) -> None:
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def add(self, upload: Upload) -> Upload:
             self.upload = upload
             upload.id = 7
-            upload.created_at = "2026-05-23T00:00:00Z"
+            upload.created_at = datetime(2026, 5, 23, tzinfo=UTC)
             return upload
 
     repository = FakeUploadRepository()
@@ -44,7 +54,7 @@ async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Pa
 
 @pytest.mark.asyncio
 async def test_upload_service_rejects_empty_file(tmp_path: Path) -> None:
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def add(self, upload: Upload) -> Upload:
             pytest.fail("empty uploads should not be persisted")
 

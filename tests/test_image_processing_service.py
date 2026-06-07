@@ -5,6 +5,8 @@ import pytest
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.upload import Upload
+from app.repositories.image_processing import AbstractImageProcessingJobRepository
+from app.repositories.uploads import AbstractUploadRepository
 from app.services.image_processing import (
     ImageProcessingService,
     InvalidImageProcessingTransitionError,
@@ -12,6 +14,31 @@ from app.services.image_processing import (
 
 
 DUMMY_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/unused"
+
+
+class FailingUploadRepository(AbstractUploadRepository):
+    async def _add(self, upload: Upload) -> Upload:
+        pytest.fail("unexpected upload repository add")
+
+    async def _get(self, upload_id: int) -> Upload | None:
+        pytest.fail("unexpected upload repository get")
+
+
+class FailingJobRepository(AbstractImageProcessingJobRepository):
+    async def _add(self, job: ImageProcessingJob) -> ImageProcessingJob:
+        pytest.fail("unexpected job repository add")
+
+    async def _get(self, job_id: int) -> ImageProcessingJob | None:
+        pytest.fail("unexpected job repository get")
+
+    async def _get_with_upload(self, job_id: int) -> ImageProcessingJob | None:
+        pytest.fail("unexpected job repository get_with_upload")
+
+    async def _list_for_upload(self, upload_id: int) -> list[ImageProcessingJob]:
+        pytest.fail("unexpected job repository list_for_upload")
+
+    async def _save(self, job: ImageProcessingJob) -> ImageProcessingJob:
+        pytest.fail("unexpected job repository save")
 
 
 @pytest.mark.asyncio
@@ -27,11 +54,11 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
         size_bytes=8,
     )
 
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def get(self, upload_id: int) -> Upload | None:
             return upload if upload_id == upload.id else None
 
-    class FakeJobRepository:
+    class FakeJobRepository(FailingJobRepository):
         def __init__(self) -> None:
             self.next_id = 1
 
@@ -77,11 +104,11 @@ async def test_processing_service_rejects_invalid_transition(
         size_bytes=8,
     )
 
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def get(self, upload_id: int) -> Upload | None:
             return upload if upload_id == upload.id else None
 
-    class FakeJobRepository:
+    class FakeJobRepository(FailingJobRepository):
         async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
             job.id = 1
             return job
@@ -126,11 +153,11 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
         size_bytes=8,
     )
 
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def get(self, upload_id: int) -> Upload | None:
             return upload if upload_id == upload.id else None
 
-    class FakeJobRepository:
+    class FakeJobRepository(FailingJobRepository):
         def __init__(self) -> None:
             self.job: ImageProcessingJob | None = None
 
@@ -196,16 +223,16 @@ async def test_processing_service_marks_job_failed_when_vlm_client_raises(tmp_pa
     )
     job.upload = upload
 
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def get(self, upload_id: int) -> Upload | None:
             return upload if upload_id == upload.id else None
 
-    class FakeJobRepository:
+    class FakeJobRepository(FailingJobRepository):
         async def get_with_upload(self, job_id: int) -> ImageProcessingJob | None:
             return job if job_id == job.id else None
 
-        async def save(self, saved_job: ImageProcessingJob) -> ImageProcessingJob:
-            return saved_job
+        async def save(self, job: ImageProcessingJob) -> ImageProcessingJob:
+            return job
 
     service = ImageProcessingService(
         uploads=FakeUploadRepository(),
@@ -224,11 +251,11 @@ async def test_processing_service_marks_job_failed_when_vlm_client_raises(tmp_pa
 
 @pytest.mark.asyncio
 async def test_processing_service_returns_none_when_upload_is_missing() -> None:
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def get(self, upload_id: int) -> None:
             return None
 
-    class FakeJobRepository:
+    class FakeJobRepository(FailingJobRepository):
         async def add(self, job: ImageProcessingJob) -> ImageProcessingJob:
             pytest.fail("jobs should not be persisted when upload is missing")
 
@@ -243,11 +270,11 @@ async def test_processing_service_returns_none_when_upload_is_missing() -> None:
 
 @pytest.mark.asyncio
 async def test_processing_service_lists_none_when_upload_is_missing() -> None:
-    class FakeUploadRepository:
+    class FakeUploadRepository(FailingUploadRepository):
         async def get(self, upload_id: int) -> None:
             return None
 
-    class FakeJobRepository:
+    class FakeJobRepository(FailingJobRepository):
         async def list_for_upload(self, upload_id: int) -> list[ImageProcessingJob]:
             pytest.fail("jobs should not be listed when upload is missing")
 

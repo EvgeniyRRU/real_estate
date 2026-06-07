@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,7 @@ async def test_upload_endpoint_uses_repository_dependency(tmp_path: Path) -> Non
     class FakeUploadRepository:
         async def add(self, upload: Upload) -> Upload:
             upload.id = 7
-            upload.created_at = "2026-05-23T00:00:00Z"
+            upload.created_at = datetime(2026, 5, 23, tzinfo=UTC)
             return upload
 
     app.dependency_overrides[get_upload_repository] = lambda: FakeUploadRepository()
