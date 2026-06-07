@@ -1,8 +1,9 @@
 import os
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+
+from sqlalchemy import create_engine, inspect
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -30,32 +31,31 @@ def run_alembic(command: str, revision: str, database_url: str) -> subprocess.Co
     )
 
 
-def sqlite_table_names(database_path: Path) -> set[str]:
-    with sqlite3.connect(database_path) as connection:
-        rows = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-        ).fetchall()
-
-    return {row[0] for row in rows}
-
-
-def sqlite_column_names(database_path: Path, table_name: str) -> list[str]:
-    with sqlite3.connect(database_path) as connection:
-        rows = connection.execute(f"PRAGMA table_info({table_name})").fetchall()
-
-    return [row[1] for row in rows]
+def table_names(database_url: str) -> set[str]:
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            return set(inspect(connection).get_table_names())
+    finally:
+        engine.dispose()
 
 
-def test_alembic_upgrade_and_downgrade_uploads_table(tmp_path: Path) -> None:
-    database_path = tmp_path / "alembic.sqlite3"
-    database_url = f"sqlite:///{database_path}"
+def column_names(database_url: str, table_name: str) -> list[str]:
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            return [column["name"] for column in inspect(connection).get_columns(table_name)]
+    finally:
+        engine.dispose()
 
-    upgrade = run_alembic("upgrade", "head", database_url)
+
+def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str) -> None:
+    upgrade = run_alembic("upgrade", "head", postgres_database_url)
 
     assert upgrade.returncode == 0, upgrade.stderr
-    assert "uploads" in sqlite_table_names(database_path)
-    assert "image_processing_jobs" in sqlite_table_names(database_path)
-    assert sqlite_column_names(database_path, "uploads") == [
+    assert "uploads" in table_names(postgres_database_url)
+    assert "image_processing_jobs" in table_names(postgres_database_url)
+    assert column_names(postgres_database_url, "uploads") == [
         "id",
         "original_filename",
         "stored_filename",
@@ -64,7 +64,7 @@ def test_alembic_upgrade_and_downgrade_uploads_table(tmp_path: Path) -> None:
         "size_bytes",
         "created_at",
     ]
-    assert sqlite_column_names(database_path, "image_processing_jobs") == [
+    assert column_names(postgres_database_url, "image_processing_jobs") == [
         "id",
         "upload_id",
         "state",
@@ -80,8 +80,8 @@ def test_alembic_upgrade_and_downgrade_uploads_table(tmp_path: Path) -> None:
         "completed_at",
     ]
 
-    downgrade = run_alembic("downgrade", "base", database_url)
+    downgrade = run_alembic("downgrade", "base", postgres_database_url)
 
     assert downgrade.returncode == 0, downgrade.stderr
-    assert "uploads" not in sqlite_table_names(database_path)
-    assert "image_processing_jobs" not in sqlite_table_names(database_path)
+    assert "uploads" not in table_names(postgres_database_url)
+    assert "image_processing_jobs" not in table_names(postgres_database_url)

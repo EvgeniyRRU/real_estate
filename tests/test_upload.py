@@ -1,12 +1,13 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.v1.uploads import get_upload_service
+from app.api.v1.uploads import get_upload_repository, get_upload_service
 from app.core.config import Settings, get_settings
-from app.db.session import get_db
 from app.main import app
+from app.models.upload import Upload
 
 
 @pytest.mark.asyncio
@@ -52,25 +53,14 @@ async def test_upload_rejects_non_image_file() -> None:
 
 
 @pytest.mark.asyncio
-async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Path) -> None:
-    class FakeSession:
-        def add(self, upload) -> None:
-            self.upload = upload
-
-        async def commit(self) -> None:
-            return None
-
-        async def refresh(self, upload) -> None:
+async def test_upload_endpoint_uses_repository_dependency(tmp_path: Path) -> None:
+    class FakeUploadRepository:
+        async def add(self, upload: Upload) -> Upload:
             upload.id = 7
-            upload.created_at = "2026-05-23T00:00:00Z"
+            upload.created_at = datetime(2026, 5, 23, tzinfo=UTC)
+            return upload
 
-        async def close(self) -> None:
-            return None
-
-    async def override_get_db():
-        yield FakeSession()
-
-    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_upload_repository] = lambda: FakeUploadRepository()
     app.dependency_overrides[get_settings] = lambda: Settings(
         DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
         UPLOAD_DIR=str(tmp_path),

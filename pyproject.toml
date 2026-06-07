@@ -5,7 +5,6 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "aiosqlite>=0.21.0",
     "alembic>=1.16.0",
     "fastapi[standard]>=0.115.12",
     "httpx>=0.28.1",
@@ -22,6 +21,7 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.15.15",
+    "testcontainers[postgres]>=4.14.2",
 ]
 
 [tool.fastapi]

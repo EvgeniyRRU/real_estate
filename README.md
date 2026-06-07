@@ -27,6 +27,16 @@ postgresql+psycopg://postgres:postgres@localhost:5432/diplome
 uploads
 ```
 
+`VLM_DESCRIPTION_PROMPT_PATH` defaults to:
+
+```text
+prompts/vlm_description.md
+```
+
+The VLM description prompt is loaded from this UTF-8 Markdown file when
+application settings are initialized. Relative paths resolve from the process
+working directory, and the file must exist and contain non-blank text.
+
 Create database tables for the initial SQLAlchemy scaffold:
 
 ```bash

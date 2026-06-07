@@ -5,6 +5,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.repositories.image_processing import (
+    AbstractImageProcessingJobRepository,
+    SqlAlchemyImageProcessingJobRepository,
+)
+from app.repositories.uploads import AbstractUploadRepository, SqlAlchemyUploadRepository
 from app.schemas.image_processing import ImageProcessingJobRead
 from app.services.image_processing import ImageProcessingService
 
@@ -16,11 +21,30 @@ UploadIdPath = Annotated[int, Path(ge=1)]
 JobIdPath = Annotated[int, Path(ge=1)]
 
 
+def get_upload_repository(db: DatabaseDep) -> AbstractUploadRepository:
+    return SqlAlchemyUploadRepository(db)
+
+
+def get_image_processing_job_repository(db: DatabaseDep) -> AbstractImageProcessingJobRepository:
+    return SqlAlchemyImageProcessingJobRepository(db)
+
+
+UploadRepositoryDep = Annotated[
+    AbstractUploadRepository,
+    Depends(get_upload_repository),
+]
+ImageProcessingJobRepositoryDep = Annotated[
+    AbstractImageProcessingJobRepository,
+    Depends(get_image_processing_job_repository),
+]
+
+
 def get_image_processing_service(
-    db: DatabaseDep,
+    uploads: UploadRepositoryDep,
+    jobs: ImageProcessingJobRepositoryDep,
     settings: SettingsDep,
 ) -> ImageProcessingService:
-    return ImageProcessingService(db=db, settings=settings)
+    return ImageProcessingService(uploads_repo=uploads, jobs_repo=jobs, settings=settings)
 
 
 ImageProcessingServiceDep = Annotated[
