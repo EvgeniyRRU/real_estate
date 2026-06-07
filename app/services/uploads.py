@@ -22,13 +22,13 @@ class UploadService:
     handling.
 
     Attributes:
-        uploads (AbstractUploadRepository): Persistence boundary used to store
+        uploads_repo (AbstractUploadRepository): Persistence boundary used to store
             upload metadata records.
         upload_dir (Path): Directory where uploaded file bytes are stored.
 
     """
 
-    def __init__(self, uploads: AbstractUploadRepository, settings: Settings) -> None:
+    def __init__(self, uploads_repo: AbstractUploadRepository, settings: Settings) -> None:
         """
         Initialize the upload service.
 
@@ -39,7 +39,7 @@ class UploadService:
                 upload directory path.
 
         """
-        self._uploads = uploads
+        self._uploads_repo = uploads_repo
         self._upload_dir = Path(settings.upload_dir)
 
     async def save(self, file: UploadFile) -> Upload:
@@ -91,4 +91,4 @@ class UploadService:
             content_type=file.content_type or "application/octet-stream",
             size_bytes=len(data),
         )
-        return await self._uploads.add(upload)
+        return await self._uploads_repo.add(upload)

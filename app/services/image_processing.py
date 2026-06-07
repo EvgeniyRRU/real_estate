@@ -25,9 +25,9 @@ class ImageProcessingService:
     messages in the database.
 
     Attributes:
-        uploads (AbstractUploadRepository): Persistence boundary used to load
+        uploads_repo (AbstractUploadRepository): Persistence boundary used to load
             upload records.
-        jobs (AbstractImageProcessingJobRepository): Persistence boundary used
+        jobs_repo (AbstractImageProcessingJobRepository): Persistence boundary used
             to create, load, list, and update image processing jobs.
         settings (Settings): Application settings used for provider, model, and
             prompt values.
@@ -38,8 +38,8 @@ class ImageProcessingService:
 
     def __init__(
         self,
-        uploads: AbstractUploadRepository,
-        jobs: AbstractImageProcessingJobRepository,
+        uploads_repo: AbstractUploadRepository,
+        jobs_repo: AbstractImageProcessingJobRepository,
         settings: Settings,
         vlm_client: VLMClient | None = None,
     ) -> None:
@@ -57,8 +57,8 @@ class ImageProcessingService:
                 provided settings.
 
         """
-        self._uploads = uploads
-        self._jobs = jobs
+        self._uploads_repo = uploads_repo
+        self._jobs_repo = jobs_repo
         self._settings = settings
         self._vlm_client = vlm_client or OpenRouterVLMClient(settings=settings)
 
@@ -79,7 +79,7 @@ class ImageProcessingService:
                 committing, or refreshing the new job.
 
         """
-        upload = await self._uploads.get(upload_id)
+        upload = await self._uploads_repo.get(upload_id)
         if upload is None:
             return None
 
@@ -93,7 +93,7 @@ class ImageProcessingService:
             created_at=now,
             updated_at=now,
         )
-        return await self._jobs.add(job)
+        return await self._jobs_repo.add(job)
 
     async def get_job(self, job_id: int) -> ImageProcessingJob | None:
         """
@@ -108,7 +108,7 @@ class ImageProcessingService:
             otherwise ``None``.
 
         """
-        return await self._jobs.get(job_id)
+        return await self._jobs_repo.get(job_id)
 
     async def list_jobs_for_upload(self, upload_id: int) -> list[ImageProcessingJob] | None:
         """
@@ -126,11 +126,11 @@ class ImageProcessingService:
             or ``None`` when no upload exists for ``upload_id``.
 
         """
-        upload = await self._uploads.get(upload_id)
+        upload = await self._uploads_repo.get(upload_id)
         if upload is None:
             return None
 
-        return await self._jobs.list_for_upload(upload_id)
+        return await self._jobs_repo.list_for_upload(upload_id)
 
     async def process_job(self, job_id: int) -> ImageProcessingJob | None:
         """
@@ -201,7 +201,7 @@ class ImageProcessingService:
         job.state = ImageProcessingState.PROCESSING.value
         job.started_at = now
         job.updated_at = now
-        return await self._jobs.save(job)
+        return await self._jobs_repo.save(job)
 
     async def mark_succeeded(
         self,
@@ -239,7 +239,7 @@ class ImageProcessingService:
         job.error_message = None
         job.completed_at = now
         job.updated_at = now
-        return await self._jobs.save(job)
+        return await self._jobs_repo.save(job)
 
     async def mark_failed(
         self,
@@ -272,10 +272,10 @@ class ImageProcessingService:
         job.error_message = error_message
         job.completed_at = now
         job.updated_at = now
-        return await self._jobs.save(job)
+        return await self._jobs_repo.save(job)
 
     async def _get_job_with_upload(self, job_id: int) -> ImageProcessingJob | None:
-        return await self._jobs.get_with_upload(job_id)
+        return await self._jobs_repo.get_with_upload(job_id)
 
     def _ensure_transition(
         self,

@@ -44,7 +44,7 @@ def get_image_processing_service(
     jobs: ImageProcessingJobRepositoryDep,
     settings: SettingsDep,
 ) -> ImageProcessingService:
-    return ImageProcessingService(uploads=uploads, jobs=jobs, settings=settings)
+    return ImageProcessingService(uploads_repo=uploads, jobs_repo=jobs, settings=settings)
 
 
 ImageProcessingServiceDep = Annotated[

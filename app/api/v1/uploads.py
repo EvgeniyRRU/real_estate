@@ -26,7 +26,7 @@ UploadRepositoryDep = Annotated[
 
 
 def get_upload_service(uploads: UploadRepositoryDep, settings: SettingsDep) -> UploadService:
-    return UploadService(uploads=uploads, settings=settings)
+    return UploadService(uploads_repo=uploads, settings=settings)
 
 
 UploadServiceDep = Annotated[UploadService, Depends(get_upload_service)]

@@ -70,8 +70,8 @@ async def test_processing_service_creates_queued_jobs_for_existing_upload(
     prompt_path = tmp_path / "prompt.md"
     prompt_path.write_text("Describe the image.", encoding="utf-8")
     service = ImageProcessingService(
-        uploads=FakeUploadRepository(),
-        jobs=FakeJobRepository(),
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
         settings=Settings(
             DATABASE_URL=DUMMY_DATABASE_URL,
             OPENROUTER_VLM_MODEL="openai/gpt-4.1-mini",
@@ -117,8 +117,8 @@ async def test_processing_service_rejects_invalid_transition(
             return job
 
     service = ImageProcessingService(
-        uploads=FakeUploadRepository(),
-        jobs=FakeJobRepository(),
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
     )
     job = await service.create_job(upload.id)
@@ -178,8 +178,8 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
             return job
 
     service = ImageProcessingService(
-        uploads=FakeUploadRepository(),
-        jobs=FakeJobRepository(),
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
         vlm_client=FakeVLMClient(),
     )
@@ -235,8 +235,8 @@ async def test_processing_service_marks_job_failed_when_vlm_client_raises(tmp_pa
             return job
 
     service = ImageProcessingService(
-        uploads=FakeUploadRepository(),
-        jobs=FakeJobRepository(),
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
         vlm_client=FakeVLMClient(),
     )
@@ -260,8 +260,8 @@ async def test_processing_service_returns_none_when_upload_is_missing() -> None:
             pytest.fail("jobs should not be persisted when upload is missing")
 
     service = ImageProcessingService(
-        uploads=FakeUploadRepository(),
-        jobs=FakeJobRepository(),
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
     )
 
@@ -279,8 +279,8 @@ async def test_processing_service_lists_none_when_upload_is_missing() -> None:
             pytest.fail("jobs should not be listed when upload is missing")
 
     service = ImageProcessingService(
-        uploads=FakeUploadRepository(),
-        jobs=FakeJobRepository(),
+        uploads_repo=FakeUploadRepository(),
+        jobs_repo=FakeJobRepository(),
         settings=Settings(DATABASE_URL=DUMMY_DATABASE_URL),
     )
 

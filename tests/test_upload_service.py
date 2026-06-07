@@ -31,7 +31,7 @@ async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Pa
 
     repository = FakeUploadRepository()
     service = UploadService(
-        uploads=repository,
+        uploads_repo=repository,
         settings=Settings(
             DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
             UPLOAD_DIR=str(tmp_path),
@@ -59,7 +59,7 @@ async def test_upload_service_rejects_empty_file(tmp_path: Path) -> None:
             pytest.fail("empty uploads should not be persisted")
 
     service = UploadService(
-        uploads=FakeUploadRepository(),
+        uploads_repo=FakeUploadRepository(),
         settings=Settings(
             DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
             UPLOAD_DIR=str(tmp_path),
