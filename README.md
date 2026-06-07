@@ -37,6 +37,10 @@ The VLM description prompt is loaded from this UTF-8 Markdown file when
 application settings are initialized. Relative paths resolve from the process
 working directory, and the file must exist and contain non-blank text.
 
+`REDIS_URL` defaults to `redis://localhost:6379/0`. Image processing jobs use
+three total attempts by default, with transient failures retried after
+approximately 10 and 30 seconds.
+
 Create database tables for the initial SQLAlchemy scaffold:
 
 ```bash
@@ -45,7 +49,7 @@ make db-init
 
 ### Docker
 
-Start the development stack with FastAPI and PostgreSQL:
+Start the development stack with FastAPI, the ARQ worker, PostgreSQL, and Redis:
 
 ```bash
 docker compose up --build
@@ -70,6 +74,20 @@ docker build -t diplome:prod .
 `GET /api/v1/ready` checks PostgreSQL connectivity.
 
 `POST /api/v1/upload` accepts multipart image uploads in a `file` field, stores image bytes on disk, and stores metadata in PostgreSQL.
+
+`POST /api/v1/uploads/{upload_id}/processing-jobs` creates and dispatches a
+durable image processing job. PostgreSQL stores job status and results; Redis
+transports work to the ARQ worker. If Redis is temporarily unavailable, the job
+remains queued and the worker reconciler dispatches it after Redis recovers.
+
+`GET /api/v1/processing-jobs/{job_id}` returns processing status, attempt
+counters, generated description, and failure details.
+
+Run the worker outside Docker Compose:
+
+```bash
+make worker
+```
 
 ### Smoke testing
 

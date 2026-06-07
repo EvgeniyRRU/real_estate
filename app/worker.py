@@ -1,0 +1,101 @@
+"""ARQ worker entrypoint for image processing."""
+
+import asyncio
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from arq.connections import ArqRedis, RedisSettings
+
+from app.core.config import Settings, get_settings
+from app.db.session import SessionLocal
+from app.repositories.image_processing import (
+    AbstractImageProcessingJobRepository,
+    SqlAlchemyImageProcessingJobRepository,
+)
+from app.repositories.uploads import SqlAlchemyUploadRepository
+from app.services.image_processing import ImageProcessingService
+from app.services.image_processing_dispatch import image_processing_arq_job_id
+
+logger = logging.getLogger(__name__)
+
+
+async def dispatch_job(redis: ArqRedis, job_id: int) -> None:
+    """Dispatch a database job with a deterministic ARQ id."""
+    await redis.enqueue_job("process_image", job_id, _job_id=image_processing_arq_job_id(job_id))
+
+
+async def create_service() -> AsyncGenerator[ImageProcessingService]:
+    """Yield an image processing service with a worker-owned database session."""
+    async with SessionLocal() as db:
+        yield ImageProcessingService(
+            uploads_repo=SqlAlchemyUploadRepository(db),
+            jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
+            settings=get_settings(),
+        )
+
+
+async def process_image(ctx: dict[str, Any], job_id: int) -> None:
+    """Process one persisted image processing job."""
+    service_factory = ctx.get("service_factory", create_service)
+    async for service in service_factory():
+        await service.process_job(job_id)
+
+
+async def reconcile_jobs(
+    redis: ArqRedis,
+    jobs_repo: AbstractImageProcessingJobRepository,
+    stale_timeout: timedelta,
+    now: datetime | None = None,
+) -> None:
+    """Recover stale jobs and dispatch all due queued jobs."""
+    current_time = now or datetime.now(UTC)
+    await jobs_repo.reset_stale(current_time - stale_timeout, current_time)
+    for job in await jobs_repo.list_due(current_time):
+        await dispatch_job(redis, job.id)
+
+
+async def reconcile_loop(ctx: dict[str, Any]) -> None:
+    """Periodically reconcile durable database jobs with Redis."""
+    settings: Settings = ctx["settings"]
+    while True:
+        try:
+            async with SessionLocal() as db:
+                await reconcile_jobs(
+                    redis=ctx["redis"],
+                    jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
+                    stale_timeout=timedelta(seconds=settings.image_processing_stale_timeout_seconds),
+                )
+        except Exception:
+            logger.exception("Image processing reconciliation failed")
+        await asyncio.sleep(settings.image_processing_reconcile_interval_seconds)
+
+
+async def startup(ctx: dict[str, Any]) -> None:
+    """Start the background reconciliation loop."""
+    ctx["settings"] = get_settings()
+    ctx["reconcile_task"] = asyncio.create_task(reconcile_loop(ctx))
+
+
+async def shutdown(ctx: dict[str, Any]) -> None:
+    """Stop the background reconciliation loop."""
+    task: asyncio.Task[None] = ctx["reconcile_task"]
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+
+
+settings = get_settings()
+
+
+class WorkerSettings:
+    """ARQ worker configuration."""
+
+    functions = [process_image]
+    on_startup = startup
+    on_shutdown = shutdown
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    keep_result = 0
+    max_tries = 1

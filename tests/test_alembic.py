@@ -78,6 +78,9 @@ def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str)
         "updated_at",
         "started_at",
         "completed_at",
+        "attempt_count",
+        "max_attempts",
+        "next_attempt_at",
     ]
 
     downgrade = run_alembic("downgrade", "base", postgres_database_url)

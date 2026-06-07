@@ -12,6 +12,7 @@ from app.repositories.image_processing import (
 from app.repositories.uploads import AbstractUploadRepository, SqlAlchemyUploadRepository
 from app.schemas.image_processing import ImageProcessingJobRead
 from app.services.image_processing import ImageProcessingService
+from app.services.image_processing_dispatch import ArqImageProcessingDispatcher
 
 router = APIRouter(tags=["image-processing"])
 
@@ -44,7 +45,12 @@ def get_image_processing_service(
     jobs: ImageProcessingJobRepositoryDep,
     settings: SettingsDep,
 ) -> ImageProcessingService:
-    return ImageProcessingService(uploads_repo=uploads, jobs_repo=jobs, settings=settings)
+    return ImageProcessingService(
+        uploads_repo=uploads,
+        jobs_repo=jobs,
+        settings=settings,
+        dispatcher=ArqImageProcessingDispatcher(settings),
+    )
 
 
 ImageProcessingServiceDep = Annotated[

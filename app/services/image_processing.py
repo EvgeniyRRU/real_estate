@@ -1,18 +1,28 @@
 """Image description job orchestration."""
 
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.repositories.image_processing import AbstractImageProcessingJobRepository
 from app.repositories.uploads import AbstractUploadRepository
-from app.services.vlm import OpenRouterVLMClient, VLMClient
+from app.services.vlm import OpenRouterVLMClient, TransientVLMError, VLMClient
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidImageProcessingTransitionError(ValueError):
     """Raised when an image processing job moves from an unexpected state."""
+
+
+class ImageProcessingDispatcher(Protocol):
+    """Dispatch image processing jobs to a background worker."""
+
+    async def dispatch(self, job_id: int) -> None:
+        """Dispatch a persisted image processing job."""
 
 
 class ImageProcessingService:
@@ -42,25 +52,29 @@ class ImageProcessingService:
         jobs_repo: AbstractImageProcessingJobRepository,
         settings: Settings,
         vlm_client: VLMClient | None = None,
+        dispatcher: ImageProcessingDispatcher | None = None,
     ) -> None:
         """
         Initialize the image processing service.
 
         Args:
-            uploads (AbstractUploadRepository): Repository used to load uploads.
-            jobs (AbstractImageProcessingJobRepository): Repository used for
+            uploads_repo (AbstractUploadRepository): Repository used to load uploads.
+            jobs_repo (AbstractImageProcessingJobRepository): Repository used for
                 image processing jobs.
             settings (Settings): Application settings containing OpenRouter and
                 prompt configuration.
             vlm_client (VLMClient | None): Optional VLM client implementation.
                 When omitted, an ``OpenRouterVLMClient`` is created from the
                 provided settings.
+            dispatcher (ImageProcessingDispatcher | None): Optional background
+                job dispatcher. Dispatch failures leave the durable job queued.
 
         """
         self._uploads_repo = uploads_repo
         self._jobs_repo = jobs_repo
         self._settings = settings
         self._vlm_client = vlm_client or OpenRouterVLMClient(settings=settings)
+        self._dispatcher = dispatcher
 
     async def create_job(self, upload_id: int) -> ImageProcessingJob | None:
         """
@@ -92,8 +106,17 @@ class ImageProcessingService:
             prompt=self._settings.vlm_description_prompt,
             created_at=now,
             updated_at=now,
+            attempt_count=0,
+            max_attempts=self._settings.image_processing_max_attempts,
+            next_attempt_at=now,
         )
-        return await self._jobs_repo.add(job)
+        job = await self._jobs_repo.add(job)
+        if self._dispatcher is not None:
+            try:
+                await self._dispatcher.dispatch(job.id)
+            except Exception:
+                logger.exception("Unable to dispatch image processing job %s", job.id)
+        return job
 
     async def get_job(self, job_id: int) -> ImageProcessingJob | None:
         """
@@ -156,16 +179,21 @@ class ImageProcessingService:
                 state or result fields.
 
         """
-        job = await self._get_job_with_upload(job_id)
+        job = await self._jobs_repo.claim_due(job_id, datetime.now(UTC))
         if job is None:
             return None
 
-        await self.mark_processing(job)
         try:
             description, raw_response = await self._vlm_client.describe_image(
                 image_path=Path(job.upload.file_path),
                 content_type=job.upload.content_type,
             )
+        except TransientVLMError as exc:
+            if job.attempt_count < job.max_attempts:
+                await self.mark_for_retry(job=job, error_message=str(exc))
+                return job
+            await self.mark_failed(job=job, error_message=str(exc))
+            return job
         except Exception as exc:
             await self.mark_failed(job=job, error_message=str(exc))
             return job
@@ -176,6 +204,25 @@ class ImageProcessingService:
             raw_response=raw_response,
         )
         return job
+
+    async def mark_for_retry(
+        self,
+        job: ImageProcessingJob,
+        error_message: str,
+    ) -> ImageProcessingJob:
+        """Return a processing job to the queue after a transient failure."""
+        self._ensure_transition(job, ImageProcessingState.PROCESSING)
+        now = datetime.now(UTC)
+        delay = min(
+            self._settings.image_processing_retry_initial_delay_seconds * (3 ** (job.attempt_count - 1)),
+            self._settings.image_processing_retry_max_delay_seconds,
+        )
+        job.state = ImageProcessingState.QUEUED.value
+        job.error_message = error_message
+        job.next_attempt_at = now + timedelta(seconds=delay)
+        job.completed_at = None
+        job.updated_at = now
+        return await self._jobs_repo.save(job)
 
     async def mark_processing(self, job: ImageProcessingJob) -> ImageProcessingJob:
         """

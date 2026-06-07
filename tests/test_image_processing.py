@@ -24,6 +24,9 @@ async def test_create_processing_job_for_upload_returns_queued_job() -> None:
                 "updated_at": "2026-05-30T00:00:00Z",
                 "started_at": None,
                 "completed_at": None,
+                "attempt_count": 0,
+                "max_attempts": 3,
+                "next_attempt_at": "2026-05-30T00:00:00Z",
             }
 
     app.dependency_overrides[get_image_processing_service] = lambda: FakeService()
@@ -76,6 +79,9 @@ async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
                     "updated_at": "2026-05-30T00:02:00Z",
                     "started_at": "2026-05-30T00:01:00Z",
                     "completed_at": "2026-05-30T00:02:00Z",
+                    "attempt_count": 1,
+                    "max_attempts": 3,
+                    "next_attempt_at": "2026-05-30T00:01:00Z",
                 },
                 {
                     "id": 11,
@@ -91,6 +97,9 @@ async def test_list_processing_jobs_for_upload_returns_newest_first() -> None:
                     "updated_at": "2026-05-30T00:00:00Z",
                     "started_at": None,
                     "completed_at": None,
+                    "attempt_count": 0,
+                    "max_attempts": 3,
+                    "next_attempt_at": "2026-05-30T00:00:00Z",
                 },
             ]
 
