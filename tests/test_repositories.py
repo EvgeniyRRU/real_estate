@@ -5,8 +5,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
+from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 from app.repositories.image_processing import SqlAlchemyImageProcessingJobRepository
+from app.repositories.real_estates import SqlAlchemyRealEstateRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
 
 
@@ -36,6 +38,46 @@ async def test_upload_repository_adds_and_gets_upload(
     assert loaded_upload.id == upload.id
     assert loaded_upload.original_filename == "image.png"
     assert missing_upload is None
+
+
+@pytest.mark.asyncio
+async def test_real_estate_repository_lists_and_loads_photos_with_processing_jobs(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    real_estate_repo = SqlAlchemyRealEstateRepository(db_session)
+    upload_repo = SqlAlchemyUploadRepository(db_session)
+    job_repo = SqlAlchemyImageProcessingJobRepository(db_session)
+    older = await real_estate_repo.add(RealEstate(name="Older"))
+    newer = await real_estate_repo.add(RealEstate(name="Newer"))
+    upload = await upload_repo.add(
+        Upload(
+            real_estate_id=newer.id,
+            original_filename="room.jpg",
+            stored_filename="stored-room.jpg",
+            file_path=str(tmp_path / "room.jpg"),
+            content_type="image/jpeg",
+            size_bytes=10,
+        )
+    )
+    job = await job_repo.add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.SUCCEEDED.value,
+            provider="openrouter",
+            model="openai/gpt-4.1-mini",
+            prompt="Describe the image.",
+            description="A bright room.",
+        )
+    )
+
+    loaded = await real_estate_repo.get(newer.id)
+    real_estates = await real_estate_repo.list()
+
+    assert loaded is not None
+    assert loaded.photos[0].id == upload.id
+    assert loaded.photos[0].processing_jobs[0].id == job.id
+    assert [real_estate.id for real_estate in real_estates] == [newer.id, older.id]
 
 
 @pytest.mark.asyncio

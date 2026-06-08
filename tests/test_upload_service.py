@@ -120,3 +120,27 @@ async def test_upload_service_rejects_empty_file(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="empty upload"):
         await service.save(file)
+
+
+@pytest.mark.asyncio
+async def test_upload_service_assigns_real_estate_owner(tmp_path: Path) -> None:
+    class FakeUploadRepository(FailingUploadRepository):
+        async def add(self, upload: Upload) -> Upload:
+            return upload
+
+    service = UploadService(
+        uploads_repo=FakeUploadRepository(),
+        settings=Settings(
+            DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/test",
+            UPLOAD_DIR=str(tmp_path),
+        ),
+    )
+    file = UploadFile(
+        file=BytesIO(b"image"),
+        filename="photo.jpg",
+        headers=Headers({"content-type": "image/jpeg"}),
+    )
+
+    upload = await service.save(file, real_estate_id=7)
+
+    assert upload.real_estate_id == 7

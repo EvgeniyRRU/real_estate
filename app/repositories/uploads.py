@@ -12,12 +12,10 @@ class AbstractUploadRepository(ABC):
 
     async def add(self, upload: Upload) -> Upload:
         """Persist and return an upload."""
-
         return await self._add(upload)
 
     async def get(self, upload_id: int) -> Upload | None:
         """Return an upload by id when it exists."""
-
         return await self._get(upload_id)
 
     @abstractmethod

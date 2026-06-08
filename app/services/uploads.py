@@ -45,7 +45,7 @@ class UploadService:
         self._uploads_repo = uploads_repo
         self._upload_dir = Path(settings.upload_dir)
 
-    async def save(self, file: UploadFile) -> Upload:
+    async def save(self, file: UploadFile, real_estate_id: int | None = None) -> Upload:
         """
         Store an uploaded file and persist its metadata.
 
@@ -58,6 +58,7 @@ class UploadService:
         Args:
             file (UploadFile): FastAPI upload object containing the file stream,
                 optional client-provided filename, and optional content type.
+            real_estate_id (int | None): Optional owner assigned to the upload.
 
         Returns:
             Upload: The committed and refreshed SQLAlchemy ``Upload`` instance
@@ -93,6 +94,7 @@ class UploadService:
             file_path=str(file_path),
             content_type=file.content_type or "application/octet-stream",
             size_bytes=len(data),
+            real_estate_id=real_estate_id,
         )
         upload = await self._uploads_repo.add(upload)
         logger.info(
