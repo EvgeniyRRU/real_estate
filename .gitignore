@@ -4,3 +4,4 @@ __pycache__/
 *.py[cod]
 uploads/
 .env
+.DS_Store
