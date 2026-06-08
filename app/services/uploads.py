@@ -4,11 +4,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import anyio
+import structlog
 from fastapi import UploadFile
 
 from app.core.config import Settings
 from app.models.upload import Upload
 from app.repositories.uploads import AbstractUploadRepository
+
+logger = structlog.get_logger(__name__)
 
 
 class UploadService:
@@ -33,7 +36,7 @@ class UploadService:
         Initialize the upload service.
 
         Args:
-            uploads (AbstractUploadRepository): Repository used for persisting
+            uploads_repo (AbstractUploadRepository): Repository used for persisting
                 ``Upload`` model instances.
             settings (Settings): Application settings containing the configured
                 upload directory path.
@@ -91,4 +94,11 @@ class UploadService:
             content_type=file.content_type or "application/octet-stream",
             size_bytes=len(data),
         )
-        return await self._uploads_repo.add(upload)
+        upload = await self._uploads_repo.add(upload)
+        logger.info(
+            "upload_stored",
+            upload_id=upload.id,
+            content_type=upload.content_type,
+            size_bytes=upload.size_bytes,
+        )
+        return upload

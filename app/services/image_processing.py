@@ -1,9 +1,10 @@
 """Image description job orchestration."""
 
-import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
+
+import structlog
 
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
@@ -11,7 +12,7 @@ from app.repositories.image_processing import AbstractImageProcessingJobReposito
 from app.repositories.uploads import AbstractUploadRepository
 from app.services.vlm import OpenRouterVLMClient, TransientVLMError, VLMClient
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class InvalidImageProcessingTransitionError(ValueError):
@@ -95,6 +96,7 @@ class ImageProcessingService:
         """
         upload = await self._uploads_repo.get(upload_id)
         if upload is None:
+            logger.warning("image_processing_upload_not_found", upload_id=upload_id)
             return None
 
         now = datetime.now(UTC)
@@ -111,11 +113,18 @@ class ImageProcessingService:
             next_attempt_at=now,
         )
         job = await self._jobs_repo.add(job)
+        logger.info("image_processing_created", job_id=job.id, upload_id=upload.id)
         if self._dispatcher is not None:
             try:
                 await self._dispatcher.dispatch(job.id)
-            except Exception:
-                logger.exception("Unable to dispatch image processing job %s", job.id)
+                logger.info("image_processing_dispatched", job_id=job.id, upload_id=upload.id)
+            except Exception as exc:
+                logger.exception(
+                    "image_processing_dispatch_failed",
+                    job_id=job.id,
+                    upload_id=upload.id,
+                    error_type=type(exc).__name__,
+                )
         return job
 
     async def get_job(self, job_id: int) -> ImageProcessingJob | None:
@@ -181,28 +190,36 @@ class ImageProcessingService:
         """
         job = await self._jobs_repo.claim_due(job_id, datetime.now(UTC))
         if job is None:
+            logger.warning("image_processing_unavailable", job_id=job_id)
             return None
 
-        try:
-            description, raw_response = await self._vlm_client.describe_image(
-                image_path=Path(job.upload.file_path),
-                content_type=job.upload.content_type,
+        with structlog.contextvars.bound_contextvars(job_id=job.id, upload_id=job.upload_id):
+            logger.info(
+                "image_processing_started",
+                job_id=job.id,
+                upload_id=job.upload_id,
+                attempt_count=job.attempt_count,
             )
-        except TransientVLMError as exc:
-            if job.attempt_count < job.max_attempts:
-                await self.mark_for_retry(job=job, error_message=str(exc))
+            try:
+                description, raw_response = await self._vlm_client.describe_image(
+                    image_path=Path(job.upload.file_path),
+                    content_type=job.upload.content_type,
+                )
+            except TransientVLMError as exc:
+                if job.attempt_count < job.max_attempts:
+                    await self.mark_for_retry(job=job, error_message=str(exc))
+                    return job
+                await self.mark_failed(job=job, error_message=str(exc), error_type=type(exc).__name__)
                 return job
-            await self.mark_failed(job=job, error_message=str(exc))
-            return job
-        except Exception as exc:
-            await self.mark_failed(job=job, error_message=str(exc))
-            return job
+            except Exception as exc:
+                await self.mark_failed(job=job, error_message=str(exc), error_type=type(exc).__name__)
+                return job
 
-        await self.mark_succeeded(
-            job=job,
-            description=description,
-            raw_response=raw_response,
-        )
+            await self.mark_succeeded(
+                job=job,
+                description=description,
+                raw_response=raw_response,
+            )
         return job
 
     async def mark_for_retry(
@@ -222,7 +239,16 @@ class ImageProcessingService:
         job.next_attempt_at = now + timedelta(seconds=delay)
         job.completed_at = None
         job.updated_at = now
-        return await self._jobs_repo.save(job)
+        job = await self._jobs_repo.save(job)
+        logger.warning(
+            "image_processing_retry_scheduled",
+            job_id=job.id,
+            upload_id=job.upload_id,
+            attempt_count=job.attempt_count,
+            max_attempts=job.max_attempts,
+            delay_seconds=delay,
+        )
+        return job
 
     async def mark_processing(self, job: ImageProcessingJob) -> ImageProcessingJob:
         """
@@ -286,12 +312,15 @@ class ImageProcessingService:
         job.error_message = None
         job.completed_at = now
         job.updated_at = now
-        return await self._jobs_repo.save(job)
+        job = await self._jobs_repo.save(job)
+        logger.info("image_processing_succeeded", job_id=job.id, upload_id=job.upload_id)
+        return job
 
     async def mark_failed(
         self,
         job: ImageProcessingJob,
         error_message: str,
+        error_type: str = "UnknownError",
     ) -> ImageProcessingJob:
         """
         Mark a processing job as failed.
@@ -301,6 +330,7 @@ class ImageProcessingService:
                 ``processing`` state.
             error_message (str): Human-readable failure message to persist on
                 the job.
+            error_type (str): Exception class name safe to include in logs.
 
         Returns:
             ImageProcessingJob: The committed and refreshed job with ``failed``
@@ -319,7 +349,16 @@ class ImageProcessingService:
         job.error_message = error_message
         job.completed_at = now
         job.updated_at = now
-        return await self._jobs_repo.save(job)
+        job = await self._jobs_repo.save(job)
+        logger.error(
+            "image_processing_failed",
+            job_id=job.id,
+            upload_id=job.upload_id,
+            attempt_count=job.attempt_count,
+            max_attempts=job.max_attempts,
+            error_type=error_type,
+        )
+        return job
 
     async def _get_job_with_upload(self, job_id: int) -> ImageProcessingJob | None:
         return await self._jobs_repo.get_with_upload(job_id)

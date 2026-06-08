@@ -1,11 +1,19 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
+        default="INFO",
+        alias="LOG_LEVEL",
+    )
+    log_format: Literal["console", "json"] = Field(default="console", alias="LOG_FORMAT")
+    service_name: str = Field(default="diplome", alias="SERVICE_NAME")
+    environment: str = Field(default="development", alias="ENVIRONMENT")
     database_url: str = Field(
         default="postgresql+psycopg://postgres:postgres@localhost:5432/diplome",
         alias="DATABASE_URL",
