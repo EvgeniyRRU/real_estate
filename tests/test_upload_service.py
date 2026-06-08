@@ -3,6 +3,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 from fastapi import UploadFile
 from starlette.datastructures import Headers
 
@@ -43,13 +44,23 @@ async def test_upload_service_writes_image_to_configured_upload_dir(tmp_path: Pa
         headers=Headers({"content-type": "image/png"}),
     )
 
-    upload = await service.save(file)
+    with capture_logs() as logs:
+        upload = await service.save(file)
 
     assert upload.id == 7
     assert repository.upload.original_filename == "avatar.png"
     assert repository.upload.content_type == "image/png"
     assert Path(upload.file_path).read_bytes() == b"\x89PNGdata"
     assert Path(upload.file_path).parent == tmp_path
+    assert logs == [
+        {
+            "event": "upload_stored",
+            "upload_id": 7,
+            "content_type": "image/png",
+            "size_bytes": 8,
+            "log_level": "info",
+        }
+    ]
 
 
 @pytest.mark.asyncio

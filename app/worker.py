@@ -1,15 +1,16 @@
 """ARQ worker entrypoint for image processing."""
 
 import asyncio
-import logging
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import structlog
 from arq.connections import ArqRedis, RedisSettings
 
 from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
 from app.db.session import SessionLocal
 from app.repositories.image_processing import (
     AbstractImageProcessingJobRepository,
@@ -19,12 +20,15 @@ from app.repositories.uploads import SqlAlchemyUploadRepository
 from app.services.image_processing import ImageProcessingService
 from app.services.image_processing_dispatch import image_processing_arq_job_id
 
-logger = logging.getLogger(__name__)
+settings = get_settings()
+configure_logging(settings)
+logger = structlog.get_logger(__name__)
 
 
 async def dispatch_job(redis: ArqRedis, job_id: int) -> None:
     """Dispatch a database job with a deterministic ARQ id."""
     await redis.enqueue_job("process_image", job_id, _job_id=image_processing_arq_job_id(job_id))
+    logger.info("image_processing_dispatched", job_id=job_id)
 
 
 async def create_service() -> AsyncGenerator[ImageProcessingService]:
@@ -52,9 +56,16 @@ async def reconcile_jobs(
 ) -> None:
     """Recover stale jobs and dispatch all due queued jobs."""
     current_time = now or datetime.now(UTC)
-    await jobs_repo.reset_stale(current_time - stale_timeout, current_time)
-    for job in await jobs_repo.list_due(current_time):
+    reset_ids = await jobs_repo.reset_stale(current_time - stale_timeout, current_time)
+    due_jobs = await jobs_repo.list_due(current_time)
+    for job in due_jobs:
         await dispatch_job(redis, job.id)
+    if reset_ids or due_jobs:
+        logger.info(
+            "image_processing_reconciled",
+            reset_count=len(reset_ids),
+            dispatched_count=len(due_jobs),
+        )
 
 
 async def reconcile_loop(ctx: dict[str, Any]) -> None:
@@ -68,8 +79,8 @@ async def reconcile_loop(ctx: dict[str, Any]) -> None:
                     jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
                     stale_timeout=timedelta(seconds=settings.image_processing_stale_timeout_seconds),
                 )
-        except Exception:
-            logger.exception("Image processing reconciliation failed")
+        except Exception as exc:
+            logger.exception("image_processing_reconciliation_failed", error_type=type(exc).__name__)
         await asyncio.sleep(settings.image_processing_reconcile_interval_seconds)
 
 
@@ -77,6 +88,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     """Start the background reconciliation loop."""
     ctx["settings"] = get_settings()
     ctx["reconcile_task"] = asyncio.create_task(reconcile_loop(ctx))
+    logger.info("worker_started")
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -85,9 +97,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
-
-
-settings = get_settings()
+    logger.info("worker_stopped")
 
 
 class WorkerSettings:

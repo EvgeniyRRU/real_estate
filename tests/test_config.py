@@ -82,3 +82,20 @@ def test_settings_exposes_image_processing_worker_defaults() -> None:
     assert settings.image_processing_retry_max_delay_seconds == 30
     assert settings.image_processing_reconcile_interval_seconds == 5
     assert settings.image_processing_stale_timeout_seconds == 600
+
+
+def test_settings_exposes_logging_defaults() -> None:
+    settings = Settings()
+
+    assert settings.log_level == "INFO"
+    assert settings.log_format == "console"
+    assert settings.service_name == "diplome"
+    assert settings.environment == "development"
+
+
+def test_docker_compose_configures_json_logging_per_service() -> None:
+    compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+
+    assert compose["x-app-environment"]["LOG_FORMAT"] == "${LOG_FORMAT:-json}"
+    assert compose["services"]["web"]["environment"]["SERVICE_NAME"] == "diplome-web"
+    assert compose["services"]["worker"]["environment"]["SERVICE_NAME"] == "diplome-worker"

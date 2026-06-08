@@ -67,6 +67,38 @@ Build the production image:
 docker build -t diplome:prod .
 ```
 
+### Logging
+
+The web service and worker write logs to standard output. Docker and the
+deployment platform are responsible for collection, retention, and rotation;
+the application does not write log files inside containers.
+
+Docker images and Compose services emit structured JSON by default. Local
+commands use readable console logs by default. Configure logging with:
+
+- `LOG_LEVEL`: `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`.
+- `LOG_FORMAT`: `json` or `console`.
+- `SERVICE_NAME`: process name included in every record.
+- `ENVIRONMENT`: deployment environment included in every record.
+
+HTTP responses include `X-Request-ID`. A printable incoming `X-Request-ID` of
+at most 128 characters is reused; otherwise the service generates one. Request
+logs contain the method, path without query parameters, status code, duration,
+and request ID. Request bodies, headers, filenames, file paths, prompts,
+provider payloads, and secrets are not logged.
+
+View logs from the full Compose stack or one service:
+
+```bash
+docker compose logs -f
+docker compose logs -f web
+docker compose logs -f worker
+```
+
+JSON records consistently include `timestamp`, `level`, `event`, `logger`,
+`service`, and `environment`, plus event-specific identifiers and counts.
+Successful liveness and readiness requests are omitted to reduce probe noise.
+
 ### Endpoints
 
 `GET /api/v1/ping` returns liveness status.

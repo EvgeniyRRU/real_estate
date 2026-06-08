@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from structlog.testing import capture_logs
 
 from app.models.image_processing import ImageProcessingJob
 from app.worker import dispatch_job, process_image, reconcile_jobs
@@ -59,15 +60,22 @@ async def test_reconcile_resets_stale_jobs_and_dispatches_due_jobs() -> None:
 
     repository = FakeRepository()
 
-    await reconcile_jobs(
-        redis=redis,
-        jobs_repo=repository,
-        stale_timeout=timedelta(minutes=10),
-        now=now,
-    )
+    with capture_logs() as logs:
+        await reconcile_jobs(
+            redis=redis,
+            jobs_repo=repository,
+            stale_timeout=timedelta(minutes=10),
+            now=now,
+        )
 
     assert repository.cutoff == now - timedelta(minutes=10)
     assert redis.calls == [
         ("process_image", 17, "image-processing:17"),
         ("process_image", 18, "image-processing:18"),
     ]
+    assert logs[-1] == {
+        "event": "image_processing_reconciled",
+        "reset_count": 1,
+        "dispatched_count": 2,
+        "log_level": "info",
+    }

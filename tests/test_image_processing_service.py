@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
@@ -246,7 +247,8 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
     job = await service.create_job(upload.id)
     assert job is not None
 
-    processed = await service.process_job(job.id)
+    with capture_logs() as logs:
+        processed = await service.process_job(job.id)
 
     assert processed is not None
     assert processed.state == ImageProcessingState.SUCCEEDED.value
@@ -254,6 +256,12 @@ async def test_processing_service_runs_queued_job_with_vlm_client(
     assert processed.raw_response == {"choices": [{"message": {"content": "A tiny PNG image."}}]}
     assert processed.started_at is not None
     assert processed.completed_at is not None
+    assert [record["event"] for record in logs] == [
+        "image_processing_started",
+        "image_processing_succeeded",
+    ]
+    assert all(record["job_id"] == job.id for record in logs)
+    assert all(record["upload_id"] == upload.id for record in logs)
 
 
 @pytest.mark.asyncio
