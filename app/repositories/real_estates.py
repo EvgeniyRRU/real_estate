@@ -49,7 +49,7 @@ class SqlAlchemyRealEstateRepository(AbstractRealEstateRepository):
     async def _add(self, real_estate: RealEstate) -> RealEstate:
         self._db.add(real_estate)
         await self._db.commit()
-        await self._db.refresh(real_estate)
+        await self._db.refresh(real_estate, attribute_names=["photos"])
         return real_estate
 
     async def _get(self, real_estate_id: int) -> RealEstate | None:

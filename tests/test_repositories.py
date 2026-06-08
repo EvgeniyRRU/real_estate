@@ -1,15 +1,35 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 from app.repositories.image_processing import SqlAlchemyImageProcessingJobRepository
 from app.repositories.real_estates import SqlAlchemyRealEstateRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+@pytest.mark.asyncio
+async def test_real_estate_repository_add_refreshes_photos() -> None:
+    db_session = AsyncMock(spec=AsyncSession)
+    repository = SqlAlchemyRealEstateRepository(db_session)
+    real_estate = RealEstate(name="Apartment", photos=[])
+
+    await repository.add(real_estate)
+
+    db_session.refresh.assert_awaited_once_with(real_estate, attribute_names=["photos"])
+
+
+@pytest.mark.asyncio
+async def test_real_estate_repository_add_returns_loaded_photos(db_session: AsyncSession) -> None:
+    repository = SqlAlchemyRealEstateRepository(db_session)
+
+    real_estate = await repository.add(RealEstate(name="Apartment", photos=[]))
+
+    assert real_estate.photos == []
 
 
 @pytest.mark.asyncio
