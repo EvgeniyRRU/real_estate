@@ -113,6 +113,13 @@ async def test_list_real_estate_processing_results_returns_structured_results() 
                     "upload_id": 11,
                     "processing_job_id": 13,
                     "description": "A bright room.",
+                    "attributes": {
+                        "is_real_estate": True,
+                        "room_type": "bedroom",
+                        "furniture": "bed, side table",
+                        "quality": "modern",
+                        "details": "wooden floor, white walls",
+                    },
                     "raw_response": {"must": "be filtered"},
                 }
             ]
@@ -130,6 +137,13 @@ async def test_list_real_estate_processing_results_returns_structured_results() 
             "upload_id": 11,
             "processing_job_id": 13,
             "description": "A bright room.",
+            "attributes": {
+                "is_real_estate": True,
+                "room_type": "bedroom",
+                "furniture": "bed, side table",
+                "quality": "modern",
+                "details": "wooden floor, white walls",
+            },
         }
     ]
 

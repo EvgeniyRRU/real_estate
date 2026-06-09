@@ -15,6 +15,7 @@ from app.schemas.real_estate import (
     RealEstateSummaryRead,
 )
 from app.schemas.upload import UploadRead
+from app.services.real_estate_description_parser import parse_real_estate_description
 
 if TYPE_CHECKING:
     from fastapi import UploadFile
@@ -70,6 +71,7 @@ class RealEstateService:
                     upload_id=upload.id,
                     processing_job_id=latest_successful_job.id,
                     description=latest_successful_job.description,
+                    attributes=parse_real_estate_description(latest_successful_job.description),
                 )
             )
         return results

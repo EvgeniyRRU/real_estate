@@ -141,7 +141,7 @@ async def test_real_estate_service_lists_newest_successful_result_per_photo_in_u
     older_success = make_job(1, 1, ImageProcessingState.SUCCEEDED, NOW - timedelta(minutes=3))
     older_success.description = "Older kitchen."
     newer_success = make_job(2, 1, ImageProcessingState.SUCCEEDED, NOW - timedelta(minutes=2))
-    newer_success.description = "Updated kitchen."
+    newer_success.description = "Updated kitchen.\n|is_real_estate: true|\n|room_type: kitchen|"
     newest_failed = make_job(3, 1, ImageProcessingState.FAILED, NOW - timedelta(minutes=1))
     second_success = make_job(4, 2, ImageProcessingState.SUCCEEDED, NOW)
     second_success.description = "Bright bedroom."
@@ -165,12 +165,26 @@ async def test_real_estate_service_lists_newest_successful_result_per_photo_in_u
         {
             "upload_id": 1,
             "processing_job_id": 2,
-            "description": "Updated kitchen.",
+            "description": "Updated kitchen.\n|is_real_estate: true|\n|room_type: kitchen|",
+            "attributes": {
+                "is_real_estate": True,
+                "room_type": "kitchen",
+                "furniture": None,
+                "quality": None,
+                "details": None,
+            },
         },
         {
             "upload_id": 2,
             "processing_job_id": 4,
             "description": "Bright bedroom.",
+            "attributes": {
+                "is_real_estate": None,
+                "room_type": None,
+                "furniture": None,
+                "quality": None,
+                "details": None,
+            },
         },
     ]
 
