@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate, RealEstateStatus
 from app.schemas.image_processing import ImageProcessingJobRead
-from app.schemas.real_estate import RealEstateDetailRead, RealEstatePhotoRead, RealEstateSummaryRead
+from app.schemas.real_estate import (
+    RealEstateDetailRead,
+    RealEstatePhotoRead,
+    RealEstateProcessingResultRead,
+    RealEstateSummaryRead,
+)
 from app.schemas.upload import UploadRead
 
 if TYPE_CHECKING:
@@ -49,6 +54,25 @@ class RealEstateService:
         if real_estate is None:
             return None
         return self.build_detail(real_estate)
+
+    async def list_processing_results(self, real_estate_id: int) -> list[RealEstateProcessingResultRead] | None:
+        real_estate = await self._real_estates_repo.get(real_estate_id)
+        if real_estate is None:
+            return None
+
+        results = []
+        for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id)):
+            latest_successful_job = self._latest_successful_job(upload.processing_jobs)
+            if latest_successful_job is None or latest_successful_job.description is None:
+                continue
+            results.append(
+                RealEstateProcessingResultRead(
+                    upload_id=upload.id,
+                    processing_job_id=latest_successful_job.id,
+                    description=latest_successful_job.description,
+                )
+            )
+        return results
 
     async def add_photo(self, real_estate_id: int, file: UploadFile) -> RealEstatePhotoRead | None:
         real_estate = await self._real_estates_repo.get(real_estate_id)
@@ -125,3 +149,8 @@ class RealEstateService:
             return None
         minimum = datetime.min.replace(tzinfo=UTC)
         return max(jobs, key=lambda job: (job.created_at or minimum, job.id or 0))
+
+    @staticmethod
+    def _latest_successful_job(jobs: list[ImageProcessingJob]) -> ImageProcessingJob | None:
+        successful_jobs = [job for job in jobs if job.state == ImageProcessingState.SUCCEEDED.value]
+        return RealEstateService._latest_job(successful_jobs)

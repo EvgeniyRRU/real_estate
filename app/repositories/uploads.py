@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 
 
@@ -38,6 +39,11 @@ class SqlAlchemyUploadRepository(AbstractUploadRepository):
 
         await self._db.commit()
         await self._db.refresh(upload)
+
+        if upload.real_estate_id is not None:
+            real_estate = await self._db.get(RealEstate, upload.real_estate_id)
+            if real_estate is not None:
+                self._db.expire(real_estate, ["photos"])
 
         return upload
 

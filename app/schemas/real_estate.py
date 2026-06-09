@@ -31,5 +31,11 @@ class RealEstatePhotoRead(BaseModel):
     latest_processing_job: ImageProcessingJobRead | None
 
 
+class RealEstateProcessingResultRead(BaseModel):
+    upload_id: int
+    processing_job_id: int
+    description: str
+
+
 class RealEstateDetailRead(RealEstateSummaryRead):
     photos: list[RealEstatePhotoRead]

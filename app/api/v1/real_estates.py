@@ -12,6 +12,7 @@ from app.schemas.real_estate import (
     RealEstateCreate,
     RealEstateDetailRead,
     RealEstatePhotoRead,
+    RealEstateProcessingResultRead,
     RealEstateSummaryRead,
 )
 from app.services.image_processing import ImageProcessingService
@@ -79,6 +80,20 @@ async def read_real_estate(real_estate_id: RealEstateIdPath, service: RealEstate
     if real_estate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Real estate not found")
     return real_estate
+
+
+@router.get(
+    "/{real_estate_id}/processing-results",
+    response_model=list[RealEstateProcessingResultRead],
+)
+async def list_real_estate_processing_results(
+    real_estate_id: RealEstateIdPath,
+    service: RealEstateServiceDep,
+) -> list[RealEstateProcessingResultRead]:
+    results = await service.list_processing_results(real_estate_id)
+    if results is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Real estate not found")
+    return results
 
 
 @router.post(

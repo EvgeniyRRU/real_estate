@@ -1,21 +1,30 @@
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
-from fastapi import UploadFile
-from starlette.datastructures import Headers
-
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 from app.services.real_estates import RealEstateService, RealEstateStatus
+from fastapi import UploadFile
+from starlette.datastructures import Headers
+
+if TYPE_CHECKING:
+    from app.repositories.real_estates import AbstractRealEstateRepository
+    from app.services.image_processing import ImageProcessingService
+    from app.services.uploads import UploadService
 
 
 NOW = datetime(2026, 6, 8, tzinfo=UTC)
 
 
-def make_upload(upload_id: int, jobs: list[ImageProcessingJob] | None = None) -> Upload:
+def make_upload(
+    upload_id: int,
+    jobs: list[ImageProcessingJob] | None = None,
+    created_at: datetime = NOW,
+) -> Upload:
     upload = Upload(
         id=upload_id,
         original_filename=f"photo-{upload_id}.jpg",
@@ -23,7 +32,7 @@ def make_upload(upload_id: int, jobs: list[ImageProcessingJob] | None = None) ->
         file_path=f"/tmp/stored-{upload_id}.jpg",
         content_type="image/jpeg",
         size_bytes=10,
-        created_at=NOW,
+        created_at=created_at,
     )
     upload.processing_jobs = jobs or []
     return upload
@@ -44,6 +53,18 @@ def make_job(job_id: int, upload_id: int, state: ImageProcessingState, created_a
         attempt_count=1,
         max_attempts=3,
         next_attempt_at=created_at,
+    )
+
+
+def make_service(
+    real_estates_repo: object,
+    upload_service: object | None = None,
+    processing_service: object | None = None,
+) -> RealEstateService:
+    return RealEstateService(
+        real_estates_repo=cast("AbstractRealEstateRepository", real_estates_repo),
+        upload_service=cast("UploadService", upload_service),
+        processing_service=cast("ImageProcessingService", processing_service),
     )
 
 
@@ -116,6 +137,60 @@ def test_real_estate_service_uses_newest_processing_job_for_status_and_detail() 
 
 
 @pytest.mark.asyncio
+async def test_real_estate_service_lists_newest_successful_result_per_photo_in_upload_order() -> None:
+    older_success = make_job(1, 1, ImageProcessingState.SUCCEEDED, NOW - timedelta(minutes=3))
+    older_success.description = "Older kitchen."
+    newer_success = make_job(2, 1, ImageProcessingState.SUCCEEDED, NOW - timedelta(minutes=2))
+    newer_success.description = "Updated kitchen."
+    newest_failed = make_job(3, 1, ImageProcessingState.FAILED, NOW - timedelta(minutes=1))
+    second_success = make_job(4, 2, ImageProcessingState.SUCCEEDED, NOW)
+    second_success.description = "Bright bedroom."
+    real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
+    real_estate.photos = [
+        make_upload(2, [second_success], created_at=NOW),
+        make_upload(1, [older_success, newer_success, newest_failed], created_at=NOW - timedelta(hours=1)),
+        make_upload(3, [make_job(5, 3, ImageProcessingState.QUEUED, NOW)], created_at=NOW + timedelta(hours=1)),
+    ]
+
+    class FakeRealEstateRepository:
+        async def get(self, real_estate_id: int) -> RealEstate | None:
+            return real_estate if real_estate_id == real_estate.id else None
+
+    service = make_service(FakeRealEstateRepository())
+
+    results = await service.list_processing_results(real_estate.id)
+
+    assert results is not None
+    assert [result.model_dump() for result in results] == [
+        {
+            "upload_id": 1,
+            "processing_job_id": 2,
+            "description": "Updated kitchen.",
+        },
+        {
+            "upload_id": 2,
+            "processing_job_id": 4,
+            "description": "Bright bedroom.",
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_real_estate_service_processing_results_distinguishes_missing_from_empty() -> None:
+    real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
+    real_estate.photos = []
+
+    class FakeRealEstateRepository:
+        async def get(self, real_estate_id: int) -> RealEstate | None:
+            return real_estate if real_estate_id == real_estate.id else None
+
+    service = make_service(FakeRealEstateRepository())
+
+    assert await service.list_processing_results(real_estate.id) == []
+    assert await service.list_processing_results(404) is None
+
+
+@pytest.mark.asyncio
 async def test_real_estate_service_uploads_photo_and_creates_processing_job(tmp_path: Path) -> None:
     real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
     upload = make_upload(11)
@@ -135,11 +210,7 @@ async def test_real_estate_service_uploads_photo_and_creates_processing_job(tmp_
             assert upload_id == upload.id
             return job
 
-    service = RealEstateService(
-        real_estates_repo=FakeRealEstateRepository(),
-        upload_service=FakeUploadService(),
-        processing_service=FakeProcessingService(),
-    )
+    service = make_service(FakeRealEstateRepository(), FakeUploadService(), FakeProcessingService())
     file = UploadFile(
         file=BytesIO(b"image"),
         filename="photo.jpg",

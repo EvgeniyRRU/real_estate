@@ -104,6 +104,57 @@ async def test_read_real_estate_returns_photos_with_latest_processing_result() -
 
 
 @pytest.mark.asyncio
+async def test_list_real_estate_processing_results_returns_structured_results() -> None:
+    class FakeService:
+        async def list_processing_results(self, real_estate_id: int) -> list[dict]:
+            assert real_estate_id == 7
+            return [
+                {
+                    "upload_id": 11,
+                    "processing_job_id": 13,
+                    "description": "A bright room.",
+                    "raw_response": {"must": "be filtered"},
+                }
+            ]
+
+    app.dependency_overrides[get_real_estate_service] = lambda: FakeService()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            response = await client.get("/api/v1/real-estates/7/processing-results")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "upload_id": 11,
+            "processing_job_id": 13,
+            "description": "A bright room.",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_real_estate_processing_results_returns_empty_and_not_found() -> None:
+    class FakeService:
+        async def list_processing_results(self, real_estate_id: int) -> list[dict] | None:
+            return [] if real_estate_id == 7 else None
+
+    app.dependency_overrides[get_real_estate_service] = lambda: FakeService()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            empty = await client.get("/api/v1/real-estates/7/processing-results")
+            missing = await client.get("/api/v1/real-estates/404/processing-results")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert empty.status_code == 200
+    assert empty.json() == []
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Real estate not found"}
+
+
+@pytest.mark.asyncio
 async def test_add_real_estate_photo_returns_queued_processing_job() -> None:
     class FakeService:
         async def add_photo(self, real_estate_id: int, file) -> dict | None:
