@@ -78,3 +78,9 @@ class ImageProcessingJob(Base):
     )
 
     upload = relationship("Upload", back_populates="processing_jobs")
+    normalization_job = relationship(
+        "NormalizationJob",
+        back_populates="image_processing_job",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )

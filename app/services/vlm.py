@@ -2,7 +2,7 @@
 
 import base64
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import anyio
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
@@ -10,6 +10,9 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 from app.core.config import Settings
 
 SERVER_ERROR_STATUS = 500
+
+type JSONValue = str | int | float | bool | None | list[JSONValue] | dict[str, JSONValue]
+type JSONObject = dict[str, JSONValue]
 
 
 class TransientVLMError(RuntimeError):
@@ -19,7 +22,7 @@ class TransientVLMError(RuntimeError):
 class VLMClient(Protocol):
     """Protocol for clients that can generate descriptions for image files."""
 
-    async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
+    async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, JSONObject]:
         """
         Generate a text description for an image file.
 
@@ -68,7 +71,7 @@ class OpenRouterVLMClient:
         self._settings = settings
         self._openai_client = openai_client
 
-    async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, Any]:
+    async def describe_image(self, image_path: Path, content_type: str) -> tuple[str, JSONObject]:
         """
         Generate an image description through OpenRouter.
 
@@ -128,7 +131,7 @@ class OpenRouterVLMClient:
             if exc.status_code in {408, 409, 429} or exc.status_code >= SERVER_ERROR_STATUS:
                 raise TransientVLMError(str(exc)) from exc
             raise
-        raw_response = response.model_dump(mode="json")
+        raw_response = cast("JSONObject", response.model_dump(mode="json"))
         description = response.choices[0].message.content
         if not isinstance(description, str) or not description:
             error_message = "OpenRouter response did not include a description"

@@ -1,10 +1,10 @@
 import asyncio
 
 from app.db.session import engine
-from app.models import ImageProcessingJob, RealEstate, Upload
+from app.models import ImageProcessingJob, NormalizationJob, RealEstate, Upload
 from app.models.base import Base
 
-__all__ = ["ImageProcessingJob", "RealEstate", "Upload"]
+__all__ = ["ImageProcessingJob", "NormalizationJob", "RealEstate", "Upload"]
 
 
 async def init_db() -> None:

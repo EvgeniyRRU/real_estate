@@ -16,9 +16,12 @@ from app.repositories.image_processing import (
     AbstractImageProcessingJobRepository,
     SqlAlchemyImageProcessingJobRepository,
 )
+from app.repositories.normalization import AbstractNormalizationJobRepository, SqlAlchemyNormalizationJobRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
 from app.services.image_processing import ImageProcessingService
 from app.services.image_processing_dispatch import image_processing_arq_job_id
+from app.services.normalization import NormalizationService
+from app.services.normalization_dispatch import ArqNormalizationDispatcher, normalization_arq_job_id
 
 settings = get_settings()
 configure_logging(settings)
@@ -31,12 +34,34 @@ async def dispatch_job(redis: ArqRedis, job_id: int) -> None:
     logger.info("image_processing_dispatched", job_id=job_id)
 
 
+async def dispatch_normalization_job(redis: ArqRedis, job_id: int) -> None:
+    await redis.enqueue_job("normalize_description", job_id, _job_id=normalization_arq_job_id(job_id))
+    logger.info("normalization_dispatched", job_id=job_id)
+
+
 async def create_service() -> AsyncGenerator[ImageProcessingService]:
     """Yield an image processing service with a worker-owned database session."""
     async with SessionLocal() as db:
+        image_jobs = SqlAlchemyImageProcessingJobRepository(db)
+        normalization = NormalizationService(
+            image_jobs_repo=image_jobs,
+            jobs_repo=SqlAlchemyNormalizationJobRepository(db),
+            settings=get_settings(),
+            dispatcher=ArqNormalizationDispatcher(get_settings()),
+        )
         yield ImageProcessingService(
             uploads_repo=SqlAlchemyUploadRepository(db),
-            jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
+            jobs_repo=image_jobs,
+            settings=get_settings(),
+            normalization_service=normalization,
+        )
+
+
+async def create_normalization_service() -> AsyncGenerator[NormalizationService]:
+    async with SessionLocal() as db:
+        yield NormalizationService(
+            image_jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
+            jobs_repo=SqlAlchemyNormalizationJobRepository(db),
             settings=get_settings(),
         )
 
@@ -44,6 +69,12 @@ async def create_service() -> AsyncGenerator[ImageProcessingService]:
 async def process_image(ctx: dict[str, Any], job_id: int) -> None:
     """Process one persisted image processing job."""
     service_factory = ctx.get("service_factory", create_service)
+    async for service in service_factory():
+        await service.process_job(job_id)
+
+
+async def normalize_description(ctx: dict[str, Any], job_id: int) -> None:
+    service_factory = ctx.get("normalization_service_factory", create_normalization_service)
     async for service in service_factory():
         await service.process_job(job_id)
 
@@ -68,6 +99,21 @@ async def reconcile_jobs(
         )
 
 
+async def reconcile_normalization_jobs(
+    redis: ArqRedis,
+    jobs_repo: AbstractNormalizationJobRepository,
+    service: NormalizationService,
+    stale_timeout: timedelta,
+    now: datetime | None = None,
+) -> None:
+    current_time = now or datetime.now(UTC)
+    await jobs_repo.reset_stale(current_time - stale_timeout, current_time)
+    for image_job_id in await jobs_repo.list_successful_image_jobs_without_normalization():
+        await service.create_job(image_job_id)
+    for job in await jobs_repo.list_due(current_time):
+        await dispatch_normalization_job(redis, job.id)
+
+
 async def reconcile_loop(ctx: dict[str, Any]) -> None:
     """Periodically reconcile durable database jobs with Redis."""
     settings: Settings = ctx["settings"]
@@ -79,9 +125,25 @@ async def reconcile_loop(ctx: dict[str, Any]) -> None:
                     jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
                     stale_timeout=timedelta(seconds=settings.image_processing_stale_timeout_seconds),
                 )
+                normalization_repo = SqlAlchemyNormalizationJobRepository(db)
+                await reconcile_normalization_jobs(
+                    redis=ctx["redis"],
+                    jobs_repo=normalization_repo,
+                    service=NormalizationService(
+                        image_jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
+                        jobs_repo=normalization_repo,
+                        settings=settings,
+                    ),
+                    stale_timeout=timedelta(seconds=settings.normalization_stale_timeout_seconds),
+                )
         except Exception as exc:
             logger.exception("image_processing_reconciliation_failed", error_type=type(exc).__name__)
-        await asyncio.sleep(settings.image_processing_reconcile_interval_seconds)
+        await asyncio.sleep(
+            min(
+                settings.image_processing_reconcile_interval_seconds,
+                settings.normalization_reconcile_interval_seconds,
+            )
+        )
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -103,7 +165,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 class WorkerSettings:
     """ARQ worker configuration."""
 
-    functions = [process_image]
+    functions = [process_image, normalize_description]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

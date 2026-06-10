@@ -28,6 +28,10 @@ class Settings(BaseSettings):
         default="openai/gpt-4.1-mini",
         alias="OPENROUTER_VLM_MODEL",
     )
+    openrouter_llm_model: str = Field(
+        default="openai/gpt-4.1-mini",
+        alias="OPENROUTER_LLM_MODEL",
+    )
     redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
     image_processing_max_attempts: int = Field(default=3, ge=1, alias="IMAGE_PROCESSING_MAX_ATTEMPTS")
     image_processing_retry_initial_delay_seconds: int = Field(
@@ -50,11 +54,23 @@ class Settings(BaseSettings):
         ge=1,
         alias="IMAGE_PROCESSING_STALE_TIMEOUT_SECONDS",
     )
+    normalization_max_attempts: int = Field(default=3, ge=1, alias="NORMALIZATION_MAX_ATTEMPTS")
+    normalization_retry_initial_delay_seconds: int = Field(
+        default=10, ge=1, alias="NORMALIZATION_RETRY_INITIAL_DELAY_SECONDS"
+    )
+    normalization_retry_max_delay_seconds: int = Field(default=30, ge=1, alias="NORMALIZATION_RETRY_MAX_DELAY_SECONDS")
+    normalization_reconcile_interval_seconds: int = Field(default=5, ge=1, alias="NORMALIZATION_RECONCILE_INTERVAL_SECONDS")
+    normalization_stale_timeout_seconds: int = Field(default=600, ge=1, alias="NORMALIZATION_STALE_TIMEOUT_SECONDS")
     vlm_description_prompt_path: Path = Field(
         default=Path("prompts/vlm_description.md"),
         alias="VLM_DESCRIPTION_PROMPT_PATH",
     )
+    llm_normalization_prompt_path: Path = Field(
+        default=Path(__file__).resolve().parents[2] / "prompts/llm_normalization.md",
+        alias="LLM_NORMALIZATION_PROMPT_PATH",
+    )
     _vlm_description_prompt: str = PrivateAttr()
+    _llm_normalization_prompt: str = PrivateAttr()
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -74,10 +90,24 @@ class Settings(BaseSettings):
             raise ValueError(error_message)
 
         self._vlm_description_prompt = prompt
+        try:
+            normalization_prompt = self.llm_normalization_prompt_path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            error_message = f"Unable to read LLM normalization prompt: {self.llm_normalization_prompt_path}"
+            raise ValueError(error_message) from exc
+
+        if not normalization_prompt:
+            error_message = "LLM normalization prompt must not be blank"
+            raise ValueError(error_message)
+        self._llm_normalization_prompt = normalization_prompt
 
     @property
     def vlm_description_prompt(self) -> str:
         return self._vlm_description_prompt
+
+    @property
+    def llm_normalization_prompt(self) -> str:
+        return self._llm_normalization_prompt
 
 
 @lru_cache

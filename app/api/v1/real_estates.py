@@ -8,6 +8,7 @@ from app.db.session import get_db
 from app.repositories.image_processing import SqlAlchemyImageProcessingJobRepository
 from app.repositories.real_estates import AbstractRealEstateRepository, SqlAlchemyRealEstateRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
+from app.schemas.normalization import RealEstatePhotoProcessingResult
 from app.schemas.real_estate import (
     RealEstateCreate,
     RealEstateDetailRead,
@@ -79,6 +80,17 @@ async def read_real_estate(real_estate_id: RealEstateIdPath, service: RealEstate
     if real_estate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Real estate not found")
     return real_estate
+
+
+@router.get("/{real_estate_id}/processing-results", response_model=list[RealEstatePhotoProcessingResult])
+async def read_real_estate_processing_results(
+    real_estate_id: RealEstateIdPath,
+    service: RealEstateServiceDep,
+) -> list[RealEstatePhotoProcessingResult]:
+    results = await service.get_processing_results(real_estate_id)
+    if results is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Real estate not found")
+    return results
 
 
 @router.post(

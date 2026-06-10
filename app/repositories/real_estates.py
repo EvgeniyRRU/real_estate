@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.models.image_processing import ImageProcessingJob
 from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 
@@ -56,13 +57,23 @@ class SqlAlchemyRealEstateRepository(AbstractRealEstateRepository):
         return await self._db.scalar(
             select(RealEstate)
             .where(RealEstate.id == real_estate_id)
-            .options(selectinload(RealEstate.photos).selectinload(Upload.processing_jobs))
+            .execution_options(populate_existing=True)
+            .options(
+                selectinload(RealEstate.photos)
+                .selectinload(Upload.processing_jobs)
+                .selectinload(ImageProcessingJob.normalization_job)
+            )
         )
 
     async def _list(self) -> list[RealEstate]:
         real_estates = await self._db.scalars(
             select(RealEstate)
-            .options(selectinload(RealEstate.photos).selectinload(Upload.processing_jobs))
+            .execution_options(populate_existing=True)
+            .options(
+                selectinload(RealEstate.photos)
+                .selectinload(Upload.processing_jobs)
+                .selectinload(ImageProcessingJob.normalization_job)
+            )
             .order_by(RealEstate.created_at.desc(), RealEstate.id.desc())
         )
         return list(real_estates)
