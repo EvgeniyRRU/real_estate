@@ -7,5 +7,6 @@ Result table:
 |is_real_estate: $isRealEstate|
 |room_type: thanks $roomType|
 |furniture: $furniture|
+|quality: $quality|
 |details: $details|
 ---

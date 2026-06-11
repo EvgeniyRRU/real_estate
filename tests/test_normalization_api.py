@@ -21,6 +21,7 @@ async def test_read_normalization_job_returns_diagnostics() -> None:
                 "model": "model",
                 "prompt": "prompt",
                 "attributes": {
+                    "is_real_estate": True,
                     "room_type": "living_room",
                     "visible_features": ["диван"],
                     "quality": "standard",
@@ -45,6 +46,7 @@ async def test_read_normalization_job_returns_diagnostics() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
+    assert response.json()["attributes"]["is_real_estate"] is True
     assert response.json()["attributes"]["quality"] == "standard"
     assert response.json()["raw_response"] == {"audit": True}
 
@@ -65,6 +67,7 @@ async def test_real_estate_processing_results_exposes_attributes_without_raw_res
                     "normalization_state": "succeeded",
                     "normalization_error": None,
                     "attributes": {
+                        "is_real_estate": True,
                         "room_type": "living_room",
                         "visible_features": ["диван"],
                         "quality": "standard",
@@ -81,5 +84,6 @@ async def test_real_estate_processing_results_exposes_attributes_without_raw_res
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
+    assert response.json()[0]["attributes"]["is_real_estate"] is True
     assert response.json()[0]["attributes"]["room_type"] == "living_room"
     assert "raw_response" not in response.json()[0]

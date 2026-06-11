@@ -8,8 +8,10 @@ import structlog
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingState
 from app.models.normalization import NormalizationJob, NormalizationState
+from app.schemas.normalization import NormalizationInput
 from app.services.llm_normalizer import NormalizerClient, OpenRouterNormalizerClient
 from app.services.vlm import TransientVLMError
+from app.services.vlm_attributes import parse_vlm_attributes
 
 logger = structlog.get_logger(__name__)
 
@@ -189,7 +191,12 @@ class NormalizationService:
         if job is None:
             return None
         try:
-            attributes, raw_response = await self._client.normalize(job.image_processing_job.description)
+            description = job.image_processing_job.description
+            normalization_input = NormalizationInput(
+                description=description,
+                attributes=parse_vlm_attributes(description),
+            )
+            attributes, raw_response = await self._client.normalize(normalization_input)
         except TransientVLMError as exc:
             if job.attempt_count < job.max_attempts:
                 now = datetime.now(UTC)

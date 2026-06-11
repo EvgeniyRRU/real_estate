@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class RoomType(StrEnum):
@@ -36,11 +36,32 @@ class Quality(StrEnum):
     PREMIUM = "premium"
 
 
+class ExtractedVLMAttributes(BaseModel):
+    is_real_estate: bool = False
+    room_type: str | None = None
+    furniture: str | None = None
+    quality: str | None = None
+    details: str | None = None
+
+
+class NormalizationInput(BaseModel):
+    description: str
+    attributes: ExtractedVLMAttributes
+
+
 class NormalizedImageAttributes(BaseModel):
+    is_real_estate: bool
     room_type: RoomType | None
     visible_features: list[str]
     quality: Quality | None
     style: str | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_legacy_is_real_estate(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "is_real_estate" not in data:
+            return {"is_real_estate": False, **data}
+        return data
 
     @field_validator("visible_features")
     @classmethod

@@ -5,7 +5,7 @@ import pytest
 from app.core.config import Settings
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.normalization import NormalizationJob, NormalizationState
-from app.schemas.normalization import NormalizedImageAttributes, Quality, RoomType
+from app.schemas.normalization import NormalizationInput, NormalizedImageAttributes, Quality, RoomType
 from app.services.llm_normalizer import JSONObject
 from app.services.normalization import NormalizationService
 
@@ -68,6 +68,7 @@ async def test_normalization_service_creates_one_job_for_successful_image_job() 
 @pytest.mark.asyncio
 async def test_normalization_service_processes_description_and_saves_attributes() -> None:
     attributes = NormalizedImageAttributes(
+        is_real_estate=True,
         room_type=RoomType.LIVING_ROOM,
         visible_features=["диван"],
         quality=Quality.STANDARD,
@@ -75,8 +76,13 @@ async def test_normalization_service_processes_description_and_saves_attributes(
     )
 
     class FakeClient:
-        async def normalize(self, description: str) -> tuple[NormalizedImageAttributes, JSONObject]:
-            assert description == "A modern living room."
+        async def normalize(
+            self,
+            normalization_input: NormalizationInput,
+        ) -> tuple[NormalizedImageAttributes, JSONObject]:
+            assert normalization_input.description == "A modern living room."
+            assert normalization_input.attributes.is_real_estate is False
+            assert normalization_input.attributes.room_type is None
             raw_response: JSONObject = {"provider": "response"}
             return attributes, raw_response
 
