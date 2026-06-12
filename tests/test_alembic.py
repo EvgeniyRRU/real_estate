@@ -56,6 +56,7 @@ def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str)
     assert "uploads" in table_names(postgres_database_url)
     assert "image_processing_jobs" in table_names(postgres_database_url)
     assert "real_estates" in table_names(postgres_database_url)
+    assert "normalization_jobs" in table_names(postgres_database_url)
     assert column_names(postgres_database_url, "uploads") == [
         "id",
         "original_filename",
@@ -90,6 +91,24 @@ def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str)
         "max_attempts",
         "next_attempt_at",
     ]
+    assert column_names(postgres_database_url, "normalization_jobs") == [
+        "id",
+        "image_processing_job_id",
+        "state",
+        "provider",
+        "model",
+        "prompt",
+        "attributes",
+        "raw_response",
+        "error_message",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "completed_at",
+        "attempt_count",
+        "max_attempts",
+        "next_attempt_at",
+    ]
 
     downgrade = run_alembic("downgrade", "base", postgres_database_url)
 
@@ -97,3 +116,4 @@ def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str)
     assert "uploads" not in table_names(postgres_database_url)
     assert "image_processing_jobs" not in table_names(postgres_database_url)
     assert "real_estates" not in table_names(postgres_database_url)
+    assert "normalization_jobs" not in table_names(postgres_database_url)

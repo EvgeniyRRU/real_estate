@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate, RealEstateStatus
 from app.schemas.image_processing import ImageProcessingJobRead
+from app.schemas.normalization import NormalizedImageAttributes, RealEstatePhotoProcessingResult
 from app.schemas.real_estate import RealEstateDetailRead, RealEstatePhotoRead, RealEstateSummaryRead
 from app.schemas.upload import UploadRead
 
@@ -49,6 +50,33 @@ class RealEstateService:
         if real_estate is None:
             return None
         return self.build_detail(real_estate)
+
+    async def get_processing_results(self, real_estate_id: int) -> list[RealEstatePhotoProcessingResult] | None:
+        real_estate = await self._real_estates_repo.get(real_estate_id)
+        if real_estate is None:
+            return None
+        results = []
+        for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id)):
+            image_job = self._latest_job(upload.processing_jobs)
+            normalization_job = image_job.normalization_job if image_job is not None else None
+            results.append(
+                RealEstatePhotoProcessingResult(
+                    upload_id=upload.id,
+                    original_filename=upload.original_filename,
+                    image_processing_job_id=image_job.id if image_job else None,
+                    image_processing_state=image_job.state if image_job else None,
+                    description=image_job.description if image_job else None,
+                    normalization_job_id=normalization_job.id if normalization_job else None,
+                    normalization_state=normalization_job.state if normalization_job else None,
+                    normalization_error=normalization_job.error_message if normalization_job else None,
+                    attributes=(
+                        NormalizedImageAttributes.model_validate(normalization_job.attributes)
+                        if normalization_job and normalization_job.attributes is not None
+                        else None
+                    ),
+                )
+            )
+        return results
 
     async def add_photo(self, real_estate_id: int, file: UploadFile) -> RealEstatePhotoRead | None:
         real_estate = await self._real_estates_repo.get(real_estate_id)
