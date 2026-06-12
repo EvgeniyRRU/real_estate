@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.normalization import NormalizationJob, NormalizationState
+from app.models.upload import Upload
 
 
 class AbstractNormalizationJobRepository(ABC):
@@ -45,6 +46,9 @@ class AbstractNormalizationJobRepository(ABC):
         raise NotImplementedError
 
     async def list_successful_image_jobs_without_normalization(self) -> list[int]:
+        raise NotImplementedError
+
+    async def get_real_estate_id(self, job: NormalizationJob) -> int | None:
         raise NotImplementedError
 
 
@@ -164,4 +168,11 @@ class SqlAlchemyNormalizationJobRepository(AbstractNormalizationJobRepository):
                 )
                 .order_by(ImageProcessingJob.id)
             )
+        )
+
+    async def get_real_estate_id(self, job: NormalizationJob) -> int | None:
+        return await self._db.scalar(
+            select(Upload.real_estate_id)
+            .join(ImageProcessingJob, ImageProcessingJob.upload_id == Upload.id)
+            .where(ImageProcessingJob.id == job.image_processing_job_id)
         )

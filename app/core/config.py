@@ -61,6 +61,19 @@ class Settings(BaseSettings):
     normalization_retry_max_delay_seconds: int = Field(default=30, ge=1, alias="NORMALIZATION_RETRY_MAX_DELAY_SECONDS")
     normalization_reconcile_interval_seconds: int = Field(default=5, ge=1, alias="NORMALIZATION_RECONCILE_INTERVAL_SECONDS")
     normalization_stale_timeout_seconds: int = Field(default=600, ge=1, alias="NORMALIZATION_STALE_TIMEOUT_SECONDS")
+    advertisement_generation_max_attempts: int = Field(default=3, ge=1, alias="ADVERTISEMENT_GENERATION_MAX_ATTEMPTS")
+    advertisement_generation_retry_initial_delay_seconds: int = Field(
+        default=10, ge=1, alias="ADVERTISEMENT_GENERATION_RETRY_INITIAL_DELAY_SECONDS"
+    )
+    advertisement_generation_retry_max_delay_seconds: int = Field(
+        default=30, ge=1, alias="ADVERTISEMENT_GENERATION_RETRY_MAX_DELAY_SECONDS"
+    )
+    advertisement_generation_reconcile_interval_seconds: int = Field(
+        default=5, ge=1, alias="ADVERTISEMENT_GENERATION_RECONCILE_INTERVAL_SECONDS"
+    )
+    advertisement_generation_stale_timeout_seconds: int = Field(
+        default=600, ge=1, alias="ADVERTISEMENT_GENERATION_STALE_TIMEOUT_SECONDS"
+    )
     vlm_description_prompt_path: Path = Field(
         default=Path("prompts/vlm_description.md"),
         alias="VLM_DESCRIPTION_PROMPT_PATH",
@@ -69,8 +82,13 @@ class Settings(BaseSettings):
         default=Path(__file__).resolve().parents[2] / "prompts/llm_normalization.md",
         alias="LLM_NORMALIZATION_PROMPT_PATH",
     )
+    llm_advertisement_prompt_path: Path = Field(
+        default=Path(__file__).resolve().parents[2] / "prompts/llm_advertisement.md",
+        alias="LLM_ADVERTISEMENT_PROMPT_PATH",
+    )
     _vlm_description_prompt: str = PrivateAttr()
     _llm_normalization_prompt: str = PrivateAttr()
+    _llm_advertisement_prompt: str = PrivateAttr()
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -100,6 +118,15 @@ class Settings(BaseSettings):
             error_message = "LLM normalization prompt must not be blank"
             raise ValueError(error_message)
         self._llm_normalization_prompt = normalization_prompt
+        try:
+            advertisement_prompt = self.llm_advertisement_prompt_path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            error_message = f"Unable to read LLM advertisement prompt: {self.llm_advertisement_prompt_path}"
+            raise ValueError(error_message) from exc
+        if not advertisement_prompt:
+            error_message = "LLM advertisement prompt must not be blank"
+            raise ValueError(error_message)
+        self._llm_advertisement_prompt = advertisement_prompt
 
     @property
     def vlm_description_prompt(self) -> str:
@@ -108,6 +135,10 @@ class Settings(BaseSettings):
     @property
     def llm_normalization_prompt(self) -> str:
         return self._llm_normalization_prompt
+
+    @property
+    def llm_advertisement_prompt(self) -> str:
+        return self._llm_advertisement_prompt
 
 
 @lru_cache

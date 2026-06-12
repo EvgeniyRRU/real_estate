@@ -4,7 +4,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from app.models.image_processing import ImageProcessingJob
-from app.worker import dispatch_job, process_image, reconcile_jobs
+from app.worker import dispatch_advertisement_generation_job, dispatch_job, process_image, reconcile_jobs
 
 
 class FakeRedis:
@@ -22,6 +22,15 @@ async def test_dispatch_job_uses_deterministic_arq_job_id() -> None:
     await dispatch_job(redis, 17)
 
     assert redis.calls == [("process_image", 17, "image-processing:17")]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_advertisement_generation_job_uses_deterministic_arq_job_id() -> None:
+    redis = FakeRedis()
+
+    await dispatch_advertisement_generation_job(redis, 19)
+
+    assert redis.calls == [("generate_advertisement", 19, "advertisement-generation:19")]
 
 
 @pytest.mark.asyncio

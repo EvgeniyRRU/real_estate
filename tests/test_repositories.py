@@ -4,9 +4,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
+from app.models.normalization import NormalizationJob, NormalizationState
 from app.models.real_estate import RealEstate
 from app.models.upload import Upload
+from app.repositories.advertisement_generation import SqlAlchemyAdvertisementGenerationJobRepository
 from app.repositories.image_processing import SqlAlchemyImageProcessingJobRepository
+from app.repositories.normalization import SqlAlchemyNormalizationJobRepository
 from app.repositories.real_estates import SqlAlchemyRealEstateRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -241,3 +244,61 @@ async def test_image_processing_job_repository_resets_stale_jobs_and_lists_due(
     assert reset_ids == [stale.id]
     assert [job.id for job in due_jobs] == [stale.id]
     assert due_jobs[0].state == ImageProcessingState.QUEUED.value
+
+
+@pytest.mark.asyncio
+async def test_advertisement_repository_returns_ready_latest_normalization_snapshot(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    real_estate_repo = SqlAlchemyRealEstateRepository(db_session)
+    upload_repo = SqlAlchemyUploadRepository(db_session)
+    image_repo = SqlAlchemyImageProcessingJobRepository(db_session)
+    normalization_repo = SqlAlchemyNormalizationJobRepository(db_session)
+    advertisement_repo = SqlAlchemyAdvertisementGenerationJobRepository(db_session)
+    real_estate = await real_estate_repo.add(RealEstate(name="Apartment"))
+
+    normalization_ids = []
+    for index in range(2):
+        upload = await upload_repo.add(
+            Upload(
+                real_estate_id=real_estate.id,
+                original_filename=f"room-{index}.jpg",
+                stored_filename=f"stored-room-{index}.jpg",
+                file_path=str(tmp_path / f"room-{index}.jpg"),
+                content_type="image/jpeg",
+                size_bytes=10,
+            )
+        )
+        image_job = await image_repo.add(
+            ImageProcessingJob(
+                upload_id=upload.id,
+                state=ImageProcessingState.SUCCEEDED.value,
+                provider="openrouter",
+                model="model",
+                prompt="prompt",
+                description="room",
+            )
+        )
+        normalization_job = await normalization_repo.add(
+            NormalizationJob(
+                image_processing_job_id=image_job.id,
+                state=NormalizationState.SUCCEEDED.value,
+                provider="openrouter",
+                model="model",
+                prompt="prompt",
+                attributes={
+                    "is_real_estate": index == 1,
+                    "room_type": "living_room" if index == 1 else None,
+                    "visible_features": [],
+                    "quality": None,
+                    "style": None,
+                },
+            )
+        )
+        normalization_ids.append(normalization_job.id)
+
+    snapshot = await advertisement_repo.get_ready_snapshot(real_estate.id)
+
+    assert snapshot is not None
+    assert [job.id for job in snapshot] == normalization_ids

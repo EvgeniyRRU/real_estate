@@ -12,12 +12,18 @@ from arq.connections import ArqRedis, RedisSettings
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal
+from app.repositories.advertisement_generation import SqlAlchemyAdvertisementGenerationJobRepository
 from app.repositories.image_processing import (
     AbstractImageProcessingJobRepository,
     SqlAlchemyImageProcessingJobRepository,
 )
 from app.repositories.normalization import AbstractNormalizationJobRepository, SqlAlchemyNormalizationJobRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
+from app.services.advertisement_generation import AdvertisementGenerationService
+from app.services.advertisement_generation_dispatch import (
+    ArqAdvertisementGenerationDispatcher,
+    advertisement_generation_arq_job_id,
+)
 from app.services.image_processing import ImageProcessingService
 from app.services.image_processing_dispatch import image_processing_arq_job_id
 from app.services.normalization import NormalizationService
@@ -37,6 +43,11 @@ async def dispatch_job(redis: ArqRedis, job_id: int) -> None:
 async def dispatch_normalization_job(redis: ArqRedis, job_id: int) -> None:
     await redis.enqueue_job("normalize_description", job_id, _job_id=normalization_arq_job_id(job_id))
     logger.info("normalization_dispatched", job_id=job_id)
+
+
+async def dispatch_advertisement_generation_job(redis: ArqRedis, job_id: int) -> None:
+    await redis.enqueue_job("generate_advertisement", job_id, _job_id=advertisement_generation_arq_job_id(job_id))
+    logger.info("advertisement_generation_dispatched", job_id=job_id)
 
 
 async def create_service() -> AsyncGenerator[ImageProcessingService]:
@@ -59,11 +70,22 @@ async def create_service() -> AsyncGenerator[ImageProcessingService]:
 
 async def create_normalization_service() -> AsyncGenerator[NormalizationService]:
     async with SessionLocal() as db:
+        advertisement = AdvertisementGenerationService(
+            SqlAlchemyAdvertisementGenerationJobRepository(db),
+            get_settings(),
+            dispatcher=ArqAdvertisementGenerationDispatcher(get_settings()),
+        )
         yield NormalizationService(
             image_jobs_repo=SqlAlchemyImageProcessingJobRepository(db),
             jobs_repo=SqlAlchemyNormalizationJobRepository(db),
             settings=get_settings(),
+            advertisement_generation_service=advertisement,
         )
+
+
+async def create_advertisement_generation_service() -> AsyncGenerator[AdvertisementGenerationService]:
+    async with SessionLocal() as db:
+        yield AdvertisementGenerationService(SqlAlchemyAdvertisementGenerationJobRepository(db), get_settings())
 
 
 async def process_image(ctx: dict[str, Any], job_id: int) -> None:
@@ -75,6 +97,12 @@ async def process_image(ctx: dict[str, Any], job_id: int) -> None:
 
 async def normalize_description(ctx: dict[str, Any], job_id: int) -> None:
     service_factory = ctx.get("normalization_service_factory", create_normalization_service)
+    async for service in service_factory():
+        await service.process_job(job_id)
+
+
+async def generate_advertisement(ctx: dict[str, Any], job_id: int) -> None:
+    service_factory = ctx.get("advertisement_generation_service_factory", create_advertisement_generation_service)
     async for service in service_factory():
         await service.process_job(job_id)
 
@@ -114,6 +142,21 @@ async def reconcile_normalization_jobs(
         await dispatch_normalization_job(redis, job.id)
 
 
+async def reconcile_advertisement_generation_jobs(
+    redis: ArqRedis,
+    jobs_repo: SqlAlchemyAdvertisementGenerationJobRepository,
+    service: AdvertisementGenerationService,
+    stale_timeout: timedelta,
+    now: datetime | None = None,
+) -> None:
+    current_time = now or datetime.now(UTC)
+    await jobs_repo.reset_stale(current_time - stale_timeout, current_time)
+    for real_estate_id in await jobs_repo.list_candidate_real_estate_ids():
+        await service.create_job(real_estate_id)
+    for job in await jobs_repo.list_due(current_time):
+        await dispatch_advertisement_generation_job(redis, job.id)
+
+
 async def reconcile_loop(ctx: dict[str, Any]) -> None:
     """Periodically reconcile durable database jobs with Redis."""
     settings: Settings = ctx["settings"]
@@ -136,12 +179,20 @@ async def reconcile_loop(ctx: dict[str, Any]) -> None:
                     ),
                     stale_timeout=timedelta(seconds=settings.normalization_stale_timeout_seconds),
                 )
+                advertisement_repo = SqlAlchemyAdvertisementGenerationJobRepository(db)
+                await reconcile_advertisement_generation_jobs(
+                    redis=ctx["redis"],
+                    jobs_repo=advertisement_repo,
+                    service=AdvertisementGenerationService(advertisement_repo, settings),
+                    stale_timeout=timedelta(seconds=settings.advertisement_generation_stale_timeout_seconds),
+                )
         except Exception as exc:
             logger.exception("image_processing_reconciliation_failed", error_type=type(exc).__name__)
         await asyncio.sleep(
             min(
                 settings.image_processing_reconcile_interval_seconds,
                 settings.normalization_reconcile_interval_seconds,
+                settings.advertisement_generation_reconcile_interval_seconds,
             )
         )
 
@@ -165,7 +216,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 class WorkerSettings:
     """ARQ worker configuration."""
 
-    functions = [process_image, normalize_description]
+    functions = [process_image, normalize_description, generate_advertisement]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

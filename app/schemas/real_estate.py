@@ -32,4 +32,8 @@ class RealEstatePhotoRead(BaseModel):
 
 
 class RealEstateDetailRead(RealEstateSummaryRead):
+    advertisement_generation_job_id: int | None = None
+    advertisement_generation_state: str | None = None
+    advertisement_description: str | None = None
+    advertisement_generation_error: str | None = None
     photos: list[RealEstatePhotoRead]

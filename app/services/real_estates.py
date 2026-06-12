@@ -134,6 +134,12 @@ class RealEstateService:
     @staticmethod
     def build_detail(real_estate: RealEstate) -> RealEstateDetailRead:
         summary = RealEstateService.build_summary(real_estate)
+        advertisement_jobs = getattr(real_estate, "advertisement_generation_jobs", [])
+        latest_advertisement = max(
+            advertisement_jobs,
+            key=lambda job: (job.created_at or datetime.min.replace(tzinfo=UTC), job.id or 0),
+            default=None,
+        )
         photos = []
         for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id)):
             latest_job = RealEstateService._latest_job(upload.processing_jobs)
@@ -145,7 +151,14 @@ class RealEstateService:
                     ),
                 )
             )
-        return RealEstateDetailRead(**summary.model_dump(), photos=photos)
+        return RealEstateDetailRead(
+            **summary.model_dump(),
+            advertisement_generation_job_id=latest_advertisement.id if latest_advertisement else None,
+            advertisement_generation_state=latest_advertisement.state if latest_advertisement else None,
+            advertisement_description=latest_advertisement.description if latest_advertisement else None,
+            advertisement_generation_error=latest_advertisement.error_message if latest_advertisement else None,
+            photos=photos,
+        )
 
     @staticmethod
     def _latest_job(jobs: list[ImageProcessingJob]) -> ImageProcessingJob | None:
