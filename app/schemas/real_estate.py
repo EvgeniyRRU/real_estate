@@ -4,7 +4,6 @@ from typing import Annotated
 from pydantic import BaseModel, StringConstraints
 
 from app.models.real_estate import RealEstateStatus
-from app.schemas.image_processing import ImageProcessingJobRead
 from app.schemas.upload import UploadRead
 
 RealEstateName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
@@ -28,7 +27,7 @@ class RealEstateSummaryRead(BaseModel):
 
 class RealEstatePhotoRead(BaseModel):
     upload: UploadRead
-    latest_processing_job: ImageProcessingJobRead | None
+    processing_scheduled: bool
 
 
 class RealEstateDetailRead(RealEstateSummaryRead):

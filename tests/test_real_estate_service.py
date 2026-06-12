@@ -97,22 +97,25 @@ def test_real_estate_service_derives_aggregate_status(
     assert summary.failed_count == failed
 
 
-def test_real_estate_service_uses_newest_processing_job_for_status_and_detail() -> None:
-    upload = make_upload(
-        1,
-        [
-            make_job(1, 1, ImageProcessingState.FAILED, NOW - timedelta(minutes=1)),
-            make_job(2, 1, ImageProcessingState.SUCCEEDED, NOW),
-        ],
-    )
+@pytest.mark.parametrize(
+    ("jobs", "expected_scheduled"),
+    [
+        ([], False),
+        ([make_job(1, 1, ImageProcessingState.FAILED, NOW)], True),
+        ([make_job(2, 1, ImageProcessingState.SUCCEEDED, NOW)], True),
+    ],
+)
+def test_real_estate_service_reports_processing_scheduled_when_any_job_exists(
+    jobs: list[ImageProcessingJob],
+    expected_scheduled: bool,
+) -> None:
+    upload = make_upload(1, jobs)
     real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
     real_estate.photos = [upload]
 
     detail = RealEstateService.build_detail(real_estate)
 
-    assert detail.status == RealEstateStatus.COMPLETED
-    assert detail.photos[0].latest_processing_job is not None
-    assert detail.photos[0].latest_processing_job.id == 2
+    assert detail.photos[0].processing_scheduled is expected_scheduled
 
 
 @pytest.mark.asyncio
@@ -150,5 +153,38 @@ async def test_real_estate_service_uploads_photo_and_creates_processing_job(tmp_
 
     assert photo is not None
     assert photo.upload.id == upload.id
-    assert photo.latest_processing_job is not None
-    assert photo.latest_processing_job.id == job.id
+    assert photo.processing_scheduled is True
+
+
+@pytest.mark.asyncio
+async def test_real_estate_service_reports_processing_not_scheduled_when_job_creation_returns_none() -> None:
+    real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
+    upload = make_upload(11)
+
+    class FakeRealEstateRepository:
+        async def get(self, real_estate_id: int) -> RealEstate | None:
+            return real_estate if real_estate_id == real_estate.id else None
+
+    class FakeUploadService:
+        async def save(self, file: UploadFile, real_estate_id: int | None = None) -> Upload:
+            return upload
+
+    class FakeProcessingService:
+        async def create_job(self, upload_id: int) -> None:
+            return None
+
+    service = RealEstateService(
+        real_estates_repo=FakeRealEstateRepository(),
+        upload_service=FakeUploadService(),
+        processing_service=FakeProcessingService(),
+    )
+    file = UploadFile(
+        file=BytesIO(b"image"),
+        filename="photo.jpg",
+        headers=Headers({"content-type": "image/jpeg"}),
+    )
+
+    photo = await service.add_photo(real_estate.id, file)
+
+    assert photo is not None
+    assert photo.processing_scheduled is False

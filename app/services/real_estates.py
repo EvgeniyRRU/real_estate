@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate, RealEstateStatus
-from app.schemas.image_processing import ImageProcessingJobRead
 from app.schemas.normalization import NormalizedImageAttributes, RealEstatePhotoProcessingResult
 from app.schemas.real_estate import RealEstateDetailRead, RealEstatePhotoRead, RealEstateSummaryRead
 from app.schemas.upload import UploadRead
@@ -89,7 +88,7 @@ class RealEstateService:
         job = await self._processing_service.create_job(upload.id)
         return RealEstatePhotoRead(
             upload=UploadRead.model_validate(upload),
-            latest_processing_job=ImageProcessingJobRead.model_validate(job) if job is not None else None,
+            processing_scheduled=job is not None,
         )
 
     @staticmethod
@@ -140,17 +139,13 @@ class RealEstateService:
             key=lambda job: (job.created_at or datetime.min.replace(tzinfo=UTC), job.id or 0),
             default=None,
         )
-        photos = []
-        for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id)):
-            latest_job = RealEstateService._latest_job(upload.processing_jobs)
-            photos.append(
-                RealEstatePhotoRead(
-                    upload=UploadRead.model_validate(upload),
-                    latest_processing_job=(
-                        ImageProcessingJobRead.model_validate(latest_job) if latest_job is not None else None
-                    ),
-                )
+        photos = [
+            RealEstatePhotoRead(
+                upload=UploadRead.model_validate(upload),
+                processing_scheduled=bool(upload.processing_jobs),
             )
+            for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id))
+        ]
         return RealEstateDetailRead(
             **summary.model_dump(),
             advertisement_generation_job_id=latest_advertisement.id if latest_advertisement else None,
