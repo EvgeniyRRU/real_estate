@@ -1,15 +1,21 @@
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
-from fastapi import UploadFile
-from starlette.datastructures import Headers
-
+from app.models.advertisement_generation import AdvertisementGenerationJob, AdvertisementGenerationState
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 from app.services.real_estates import RealEstateService, RealEstateStatus
+from fastapi import UploadFile
+from starlette.datastructures import Headers
+
+if TYPE_CHECKING:
+    from app.repositories.real_estates import AbstractRealEstateRepository
+    from app.services.image_processing import ImageProcessingService
+    from app.services.uploads import UploadService
 
 
 NOW = datetime(2026, 6, 8, tzinfo=UTC)
@@ -118,6 +124,48 @@ def test_real_estate_service_reports_processing_scheduled_when_any_job_exists(
     assert detail.photos[0].processing_scheduled is expected_scheduled
 
 
+def test_real_estate_detail_keeps_latest_successful_description_during_new_run() -> None:
+    real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
+    real_estate.photos = []
+    real_estate.advertisement_generation_jobs = [
+        AdvertisementGenerationJob(
+            id=8,
+            real_estate_id=7,
+            state=AdvertisementGenerationState.SUCCEEDED.value,
+            normalization_job_ids=[5],
+            snapshot_hash="snapshot",
+            run_number=1,
+            provider="openrouter",
+            model="model",
+            prompt="prompt",
+            description="Previous successful advertisement",
+            created_at=NOW,
+            updated_at=NOW,
+            next_attempt_at=NOW,
+        ),
+        AdvertisementGenerationJob(
+            id=9,
+            real_estate_id=7,
+            state=AdvertisementGenerationState.QUEUED.value,
+            normalization_job_ids=[5],
+            snapshot_hash="snapshot",
+            run_number=2,
+            provider="openrouter",
+            model="model",
+            prompt="prompt",
+            created_at=NOW + timedelta(minutes=1),
+            updated_at=NOW + timedelta(minutes=1),
+            next_attempt_at=NOW + timedelta(minutes=1),
+        ),
+    ]
+
+    detail = RealEstateService.build_detail(real_estate)
+
+    assert detail.advertisement_generation_job_id == 9
+    assert detail.advertisement_generation_state == AdvertisementGenerationState.QUEUED.value
+    assert detail.advertisement_description == "Previous successful advertisement"
+
+
 @pytest.mark.asyncio
 async def test_real_estate_service_uploads_photo_and_creates_processing_job(tmp_path: Path) -> None:
     real_estate = RealEstate(id=7, name="Apartment", created_at=NOW, updated_at=NOW)
@@ -139,9 +187,9 @@ async def test_real_estate_service_uploads_photo_and_creates_processing_job(tmp_
             return job
 
     service = RealEstateService(
-        real_estates_repo=FakeRealEstateRepository(),
-        upload_service=FakeUploadService(),
-        processing_service=FakeProcessingService(),
+        real_estates_repo=cast("AbstractRealEstateRepository", FakeRealEstateRepository()),
+        upload_service=cast("UploadService", FakeUploadService()),
+        processing_service=cast("ImageProcessingService", FakeProcessingService()),
     )
     file = UploadFile(
         file=BytesIO(b"image"),
@@ -174,9 +222,9 @@ async def test_real_estate_service_reports_processing_not_scheduled_when_job_cre
             return None
 
     service = RealEstateService(
-        real_estates_repo=FakeRealEstateRepository(),
-        upload_service=FakeUploadService(),
-        processing_service=FakeProcessingService(),
+        real_estates_repo=cast("AbstractRealEstateRepository", FakeRealEstateRepository()),
+        upload_service=cast("UploadService", FakeUploadService()),
+        processing_service=cast("ImageProcessingService", FakeProcessingService()),
     )
     file = UploadFile(
         file=BytesIO(b"image"),

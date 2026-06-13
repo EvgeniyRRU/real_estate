@@ -16,6 +16,10 @@ from app.services.vlm import TransientVLMError
 logger = structlog.get_logger(__name__)
 
 
+class AdvertisementGenerationUnavailableError(ValueError):
+    """Raised when the latest real-estate photo snapshot cannot generate an advertisement."""
+
+
 class AdvertisementGenerationDispatcher(Protocol):
     """
     Define the transport contract for dispatching advertisement-generation jobs.
@@ -148,6 +152,7 @@ class AdvertisementGenerationService:
                 state=AdvertisementGenerationState.QUEUED.value,
                 normalization_job_ids=job_ids,
                 snapshot_hash=snapshot_hash,
+                run_number=1,
                 provider="openrouter",
                 model=self._settings.openrouter_llm_model,
                 prompt=self._settings.llm_advertisement_prompt,
@@ -159,11 +164,78 @@ class AdvertisementGenerationService:
             )
         )
         if self._dispatcher:
-            try:
-                await self._dispatcher.dispatch(job.id)
-            except Exception as exc:
-                logger.exception("advertisement_generation_dispatch_failed", job_id=job.id, error_type=type(exc).__name__)
+            await self._dispatch(job)
         return job
+
+    async def create_manual_job(self, real_estate_id: int) -> AdvertisementGenerationJob | None:
+        """
+        Create and dispatch a manual generation run for the latest snapshot.
+
+        The real estate and its current uploads are locked while the latest
+        complete normalization snapshot is validated. Normalization jobs that
+        do not represent real-estate photos are excluded before the immutable
+        snapshot hash is calculated. Unlike automatic generation, each manual
+        request creates a new sequential run for the same eligible snapshot.
+
+        The persisted job remains queued if no dispatcher is configured or
+        dispatching fails. Dispatch failures are logged by ``_dispatch`` and
+        are not propagated to the caller.
+
+        Args:
+            real_estate_id: Primary key of the real estate for which to create
+                a new advertisement-generation run.
+
+        Returns:
+            The newly persisted and optionally dispatched generation job, or
+            ``None`` when the real estate does not exist.
+
+        Raises:
+            AdvertisementGenerationUnavailableError: If the latest photo
+                snapshot is incomplete, contains unsuccessful processing work,
+                or has no eligible real-estate photos.
+
+        """
+        if not await self._jobs_repo.lock_real_estate(real_estate_id):
+            return None
+        snapshot = await self._jobs_repo.get_ready_snapshot(real_estate_id, lock_uploads=True)
+        if snapshot is None:
+            error_message = "Latest photo snapshot is not ready"
+            raise AdvertisementGenerationUnavailableError(error_message)
+        eligible = [job for job in snapshot if NormalizedImageAttributes.model_validate(job.attributes).is_real_estate]
+        if not eligible:
+            error_message = "Latest photo snapshot has no real-estate photos"
+            raise AdvertisementGenerationUnavailableError(error_message)
+        now = datetime.now(UTC)
+        job_ids = [job.id for job in eligible]
+        job = await self._jobs_repo.add_next_run(
+            AdvertisementGenerationJob(
+                real_estate_id=real_estate_id,
+                state=AdvertisementGenerationState.QUEUED.value,
+                normalization_job_ids=job_ids,
+                snapshot_hash=hashlib.sha256(",".join(map(str, job_ids)).encode()).hexdigest(),
+                run_number=1,
+                provider="openrouter",
+                model=self._settings.openrouter_llm_model,
+                prompt=self._settings.llm_advertisement_prompt,
+                attempt_count=0,
+                max_attempts=self._settings.advertisement_generation_max_attempts,
+                next_attempt_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        if self._dispatcher:
+            await self._dispatch(job)
+        return job
+
+    async def _dispatch(self, job: AdvertisementGenerationJob) -> None:
+        dispatcher = self._dispatcher
+        if dispatcher is None:
+            return
+        try:
+            await dispatcher.dispatch(job.id)
+        except Exception as exc:
+            logger.exception("advertisement_generation_dispatch_failed", job_id=job.id, error_type=type(exc).__name__)
 
     async def get_job(self, job_id: int) -> AdvertisementGenerationJob | None:
         """

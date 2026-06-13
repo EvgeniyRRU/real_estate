@@ -9,7 +9,7 @@ from app.models.normalization import NormalizationJob, NormalizationState
 from app.models.real_estate import RealEstate
 from app.schemas.advertisement_generation import AdvertisementGenerationInput
 from app.services.advertisement_llm import JSONObject
-from app.services.advertisement_generation import AdvertisementGenerationService
+from app.services.advertisement_generation import AdvertisementGenerationService, AdvertisementGenerationUnavailableError
 from app.services.vlm import TransientVLMError
 
 
@@ -56,6 +56,27 @@ async def test_service_skips_and_logs_when_all_photos_are_not_real_estate() -> N
     assert logs[-1]["event"] == "advertisement_generation_skipped"
     assert logs[-1]["reason"] == "no_real_estate_photos"
     assert logs[-1]["excluded_normalization_job_ids"] == [4, 5]
+
+
+@pytest.mark.asyncio
+async def test_service_automatic_creation_returns_existing_run_one() -> None:
+    existing = AdvertisementGenerationJob(id=8, run_number=1)
+
+    class FakeJobs:
+        async def get_ready_snapshot(self, real_estate_id: int):
+            return [normalization(5, is_real_estate=True)]
+
+        async def get_for_snapshot(self, real_estate_id: int, snapshot_hash: str):
+            return existing
+
+        async def add(self, job: AdvertisementGenerationJob):
+            raise AssertionError
+
+    service = AdvertisementGenerationService(FakeJobs(), Settings())
+
+    job = await service.create_job(7)
+
+    assert job is existing
 
 
 @pytest.mark.asyncio
@@ -108,7 +129,122 @@ async def test_service_processes_only_real_estate_photo_snapshot() -> None:
     assert processed is not None
     assert processed.state == AdvertisementGenerationState.SUCCEEDED.value
     assert processed.normalization_job_ids == [5]
+    assert processed.run_number == 1
     assert processed.description == "Final ad"
+
+
+@pytest.mark.asyncio
+async def test_service_manually_creates_next_run_from_latest_ready_snapshot() -> None:
+    real_estate_photo = normalization(5, is_real_estate=True)
+
+    class FakeJobs:
+        def __init__(self) -> None:
+            self.locked = False
+
+        async def lock_real_estate(self, real_estate_id: int) -> bool:
+            assert real_estate_id == 7
+            self.locked = True
+            return True
+
+        async def get_ready_snapshot(self, real_estate_id: int, *, lock_uploads: bool = False):
+            assert self.locked is True
+            assert lock_uploads is True
+            return [real_estate_photo]
+
+        async def add_next_run(self, job: AdvertisementGenerationJob):
+            assert job.run_number == 1
+            job.id = 9
+            job.run_number = 3
+            return job
+
+    class FakeDispatcher:
+        def __init__(self) -> None:
+            self.job_ids: list[int] = []
+
+        async def dispatch(self, job_id: int) -> None:
+            self.job_ids.append(job_id)
+
+    dispatcher = FakeDispatcher()
+    service = AdvertisementGenerationService(FakeJobs(), Settings(), dispatcher=dispatcher)
+
+    job = await service.create_manual_job(7)
+
+    assert job is not None
+    assert job.id == 9
+    assert job.run_number == 3
+    assert job.normalization_job_ids == [5]
+    assert dispatcher.job_ids == [9]
+
+
+@pytest.mark.asyncio
+async def test_service_manual_creation_returns_none_for_missing_real_estate() -> None:
+    class FakeJobs:
+        async def lock_real_estate(self, real_estate_id: int) -> bool:
+            return False
+
+    service = AdvertisementGenerationService(FakeJobs(), Settings())
+
+    assert await service.create_manual_job(404) is None
+
+
+@pytest.mark.asyncio
+async def test_service_manual_creation_rejects_unavailable_snapshot() -> None:
+    class FakeJobs:
+        async def lock_real_estate(self, real_estate_id: int) -> bool:
+            return True
+
+        async def get_ready_snapshot(self, real_estate_id: int, *, lock_uploads: bool = False):
+            assert lock_uploads is True
+            return None
+
+    service = AdvertisementGenerationService(FakeJobs(), Settings())
+
+    with pytest.raises(AdvertisementGenerationUnavailableError):
+        await service.create_manual_job(7)
+
+
+@pytest.mark.asyncio
+async def test_service_manual_creation_rejects_snapshot_without_real_estate_photos() -> None:
+    class FakeJobs:
+        async def lock_real_estate(self, real_estate_id: int) -> bool:
+            return True
+
+        async def get_ready_snapshot(self, real_estate_id: int, *, lock_uploads: bool = False):
+            assert lock_uploads is True
+            return [normalization(5, is_real_estate=False)]
+
+    service = AdvertisementGenerationService(FakeJobs(), Settings())
+
+    with pytest.raises(AdvertisementGenerationUnavailableError, match="no real-estate photos"):
+        await service.create_manual_job(7)
+
+
+@pytest.mark.asyncio
+async def test_service_manual_creation_keeps_job_queued_when_dispatch_fails() -> None:
+    real_estate_photo = normalization(5, is_real_estate=True)
+
+    class FakeJobs:
+        async def lock_real_estate(self, real_estate_id: int) -> bool:
+            return True
+
+        async def get_ready_snapshot(self, real_estate_id: int, *, lock_uploads: bool = False):
+            assert lock_uploads is True
+            return [real_estate_photo]
+
+        async def add_next_run(self, job: AdvertisementGenerationJob):
+            job.id = 9
+            return job
+
+    class FailingDispatcher:
+        async def dispatch(self, job_id: int) -> None:
+            raise RuntimeError
+
+    service = AdvertisementGenerationService(FakeJobs(), Settings(), dispatcher=FailingDispatcher())
+
+    job = await service.create_manual_job(7)
+
+    assert job is not None
+    assert job.state == AdvertisementGenerationState.QUEUED.value
 
 
 @pytest.mark.asyncio

@@ -115,6 +115,12 @@ remains queued and the worker reconciler dispatches it after Redis recovers.
 `GET /api/v1/processing-jobs/{job_id}` returns processing status, attempt
 counters, generated description, and failure details.
 
+`POST /api/v1/real-estates/{real_estate_id}/advertisement-generation-jobs`
+creates and dispatches a new advertisement-generation run from the real
+estate's latest fully processed photo snapshot. Each request preserves previous
+runs and returns `409 Conflict` when the latest snapshot is not ready or has no
+photos classified as real estate.
+
 Run the worker outside Docker Compose:
 
 ```bash
@@ -136,6 +142,8 @@ docs/httpie/api/v1/image_processing/create_processing_job.sh 1
 
 docs/httpie/api/v1/upload/upload_image.sh docs/httpie/api/v1/upload/another.jpeg
 docs/httpie/api/v1/image_processing/create_processing_job.sh 2
+
+docs/httpie/api/v1/advertisement_generation_jobs/create_advertisement_generation_job.sh 1
 ```
 Bypass proxies for loopback addresses when smoke testing:
 

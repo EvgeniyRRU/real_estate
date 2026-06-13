@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from app.models.advertisement_generation import AdvertisementGenerationState
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate, RealEstateStatus
 from app.schemas.normalization import NormalizedImageAttributes, RealEstatePhotoProcessingResult
@@ -139,6 +140,15 @@ class RealEstateService:
             key=lambda job: (job.created_at or datetime.min.replace(tzinfo=UTC), job.id or 0),
             default=None,
         )
+        latest_successful_advertisement = max(
+            (
+                job
+                for job in advertisement_jobs
+                if job.state == AdvertisementGenerationState.SUCCEEDED.value and job.description
+            ),
+            key=lambda job: (job.created_at or datetime.min.replace(tzinfo=UTC), job.id or 0),
+            default=None,
+        )
         photos = [
             RealEstatePhotoRead(
                 upload=UploadRead.model_validate(upload),
@@ -150,7 +160,9 @@ class RealEstateService:
             **summary.model_dump(),
             advertisement_generation_job_id=latest_advertisement.id if latest_advertisement else None,
             advertisement_generation_state=latest_advertisement.state if latest_advertisement else None,
-            advertisement_description=latest_advertisement.description if latest_advertisement else None,
+            advertisement_description=(
+                latest_successful_advertisement.description if latest_successful_advertisement else None
+            ),
             advertisement_generation_error=latest_advertisement.error_message if latest_advertisement else None,
             photos=photos,
         )

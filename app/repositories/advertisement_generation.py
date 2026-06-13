@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 from app.models.advertisement_generation import AdvertisementGenerationJob, AdvertisementGenerationState
 from app.models.image_processing import ImageProcessingJob
 from app.models.normalization import NormalizationJob, NormalizationState
+from app.models.real_estate import RealEstate
 from app.models.upload import Upload
 
 
@@ -76,6 +77,75 @@ class SqlAlchemyAdvertisementGenerationJobRepository:
         await self._db.refresh(job)
         return job
 
+    async def add_next_run(self, job: AdvertisementGenerationJob) -> AdvertisementGenerationJob:
+        """
+        Persist the next sequential generation run for a snapshot.
+
+        The owning real-estate row is locked before the current maximum run
+        number is read. This serializes concurrent manual-generation requests
+        for the same real estate so each job receives a distinct run number.
+        The assigned run number starts at one when the snapshot has no existing
+        jobs and increments independently for each snapshot hash.
+
+        This method owns the transaction boundary: it commits the new job,
+        releases the row lock, and refreshes the persisted model.
+
+        Args:
+            job: New advertisement-generation job. Its ``real_estate_id`` and
+                ``snapshot_hash`` identify the run sequence; its existing
+                ``run_number`` is replaced.
+
+        Returns:
+            The committed and refreshed job with its allocated run number.
+
+        """
+        await self._db.scalar(select(RealEstate.id).where(RealEstate.id == job.real_estate_id).with_for_update())
+        latest_run = await self._db.scalar(
+            select(func.max(AdvertisementGenerationJob.run_number)).where(
+                AdvertisementGenerationJob.real_estate_id == job.real_estate_id,
+                AdvertisementGenerationJob.snapshot_hash == job.snapshot_hash,
+            )
+        )
+        job.run_number = (latest_run or 0) + 1
+        self._db.add(job)
+        await self._db.commit()
+        await self._db.refresh(job)
+        return job
+
+    async def real_estate_exists(self, real_estate_id: int) -> bool:
+        """
+        Check whether a real estate exists without locking it.
+
+        Args:
+            real_estate_id: Primary key of the real estate to check.
+
+        Returns:
+            ``True`` when the real estate exists; otherwise ``False``.
+
+        """
+        return await self._db.scalar(select(RealEstate.id).where(RealEstate.id == real_estate_id)) is not None
+
+    async def lock_real_estate(self, real_estate_id: int) -> bool:
+        """
+        Lock a real estate for snapshot validation and run allocation.
+
+        The row-level ``FOR UPDATE`` lock serializes manual-generation requests
+        for the same real estate. The lock remains held by the current
+        transaction until the caller commits or rolls it back.
+
+        Args:
+            real_estate_id: Primary key of the real estate to lock.
+
+        Returns:
+            ``True`` when the real estate exists and was locked; otherwise
+            ``False``.
+
+        """
+        return (
+            await self._db.scalar(select(RealEstate.id).where(RealEstate.id == real_estate_id).with_for_update())
+            is not None
+        )
+
     async def get(self, job_id: int) -> AdvertisementGenerationJob | None:
         """
         Return an advertisement-generation job by primary key.
@@ -106,10 +176,16 @@ class SqlAlchemyAdvertisementGenerationJobRepository:
             select(AdvertisementGenerationJob).where(
                 AdvertisementGenerationJob.real_estate_id == real_estate_id,
                 AdvertisementGenerationJob.snapshot_hash == snapshot_hash,
+                AdvertisementGenerationJob.run_number == 1,
             )
         )
 
-    async def get_ready_snapshot(self, real_estate_id: int) -> list[NormalizationJob] | None:
+    async def get_ready_snapshot(
+        self,
+        real_estate_id: int,
+        *,
+        lock_uploads: bool = False,
+    ) -> list[NormalizationJob] | None:
         """
         Load the complete latest successful normalization snapshot.
 
@@ -123,8 +199,14 @@ class SqlAlchemyAdvertisementGenerationJobRepository:
         Results are ordered by photo creation time and photo ID to provide a
         deterministic input order for snapshot hashing and LLM requests.
 
+        When ``lock_uploads`` is enabled, all current upload rows assigned to
+        the real estate are locked before the snapshot query. These locks
+        remain held until the caller commits or rolls back the transaction.
+
         Args:
             real_estate_id: Primary key of the real estate to evaluate.
+            lock_uploads: Whether to lock current upload rows so manual
+                generation cannot race with new processing jobs.
 
         Returns:
             Ordered latest successful normalization jobs for every current
@@ -132,6 +214,10 @@ class SqlAlchemyAdvertisementGenerationJobRepository:
             is not ready.
 
         """
+        if lock_uploads:
+            await self._db.scalars(
+                select(Upload.id).where(Upload.real_estate_id == real_estate_id).with_for_update()
+            )
         rows = list(
             await self._db.scalars(
                 select(NormalizationJob)

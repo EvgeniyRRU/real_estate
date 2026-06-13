@@ -25,6 +25,7 @@ class AdvertisementGenerationJobRead(BaseModel):
     state: str
     normalization_job_ids: list[int]
     snapshot_hash: str
+    run_number: int
     provider: str
     model: str
     prompt: str

@@ -1,8 +1,10 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from app.models.advertisement_generation import AdvertisementGenerationJob, AdvertisementGenerationState
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.normalization import NormalizationJob, NormalizationState
 from app.models.real_estate import RealEstate
@@ -12,7 +14,7 @@ from app.repositories.image_processing import SqlAlchemyImageProcessingJobReposi
 from app.repositories.normalization import SqlAlchemyNormalizationJobRepository
 from app.repositories.real_estates import SqlAlchemyRealEstateRepository
 from app.repositories.uploads import SqlAlchemyUploadRepository
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
 @pytest.mark.asyncio
@@ -302,3 +304,124 @@ async def test_advertisement_repository_returns_ready_latest_normalization_snaps
 
     assert snapshot is not None
     assert [job.id for job in snapshot] == normalization_ids
+
+
+@pytest.mark.asyncio
+async def test_advertisement_repository_allocates_next_run_for_snapshot(db_session: AsyncSession) -> None:
+    real_estate = await SqlAlchemyRealEstateRepository(db_session).add(RealEstate(name="Apartment"))
+    repository = SqlAlchemyAdvertisementGenerationJobRepository(db_session)
+    now = datetime.now(UTC)
+
+    def job() -> AdvertisementGenerationJob:
+        return AdvertisementGenerationJob(
+            real_estate_id=real_estate.id,
+            state=AdvertisementGenerationState.QUEUED.value,
+            normalization_job_ids=[5],
+            snapshot_hash="snapshot",
+            provider="openrouter",
+            model="model",
+            prompt="prompt",
+            next_attempt_at=now,
+        )
+
+    first = await repository.add_next_run(job())
+    second = await repository.add_next_run(job())
+    automatic = await repository.get_for_snapshot(real_estate.id, "snapshot")
+
+    assert await repository.real_estate_exists(real_estate.id) is True
+    assert await repository.real_estate_exists(real_estate.id + 1) is False
+    assert first.run_number == 1
+    assert second.run_number == 2
+    assert automatic is not None
+    assert automatic.id == first.id
+
+
+@pytest.mark.asyncio
+async def test_advertisement_repository_serializes_concurrent_run_allocation(db_session: AsyncSession) -> None:
+    real_estate = await SqlAlchemyRealEstateRepository(db_session).add(RealEstate(name="Apartment"))
+    session_factory = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    now = datetime.now(UTC)
+
+    async def add_run() -> int:
+        async with session_factory() as session:
+            job = await SqlAlchemyAdvertisementGenerationJobRepository(session).add_next_run(
+                AdvertisementGenerationJob(
+                    real_estate_id=real_estate.id,
+                    state=AdvertisementGenerationState.QUEUED.value,
+                    normalization_job_ids=[5],
+                    snapshot_hash="snapshot",
+                    provider="openrouter",
+                    model="model",
+                    prompt="prompt",
+                    next_attempt_at=now,
+                )
+            )
+            return job.run_number
+
+    run_numbers = await asyncio.gather(add_run(), add_run())
+
+    assert sorted(run_numbers) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_advertisement_repository_locked_snapshot_blocks_new_processing_job(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    real_estate = await SqlAlchemyRealEstateRepository(db_session).add(RealEstate(name="Apartment"))
+    upload = await SqlAlchemyUploadRepository(db_session).add(
+        Upload(
+            real_estate_id=real_estate.id,
+            original_filename="room.jpg",
+            stored_filename="stored-room.jpg",
+            file_path=str(tmp_path / "room.jpg"),
+            content_type="image/jpeg",
+            size_bytes=10,
+        )
+    )
+    image_job = await SqlAlchemyImageProcessingJobRepository(db_session).add(
+        ImageProcessingJob(
+            upload_id=upload.id,
+            state=ImageProcessingState.SUCCEEDED.value,
+            provider="openrouter",
+            model="model",
+            prompt="prompt",
+            description="room",
+        )
+    )
+    await SqlAlchemyNormalizationJobRepository(db_session).add(
+        NormalizationJob(
+            image_processing_job_id=image_job.id,
+            state=NormalizationState.SUCCEEDED.value,
+            provider="openrouter",
+            model="model",
+            prompt="prompt",
+            attributes={"is_real_estate": True, "visible_features": []},
+        )
+    )
+    session_factory = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+
+    snapshot = await SqlAlchemyAdvertisementGenerationJobRepository(db_session).get_ready_snapshot(
+        real_estate.id,
+        lock_uploads=True,
+    )
+    assert snapshot is not None
+
+    async def add_processing_job() -> None:
+        async with session_factory() as session:
+            await SqlAlchemyImageProcessingJobRepository(session).add(
+                ImageProcessingJob(
+                    upload_id=upload.id,
+                    state=ImageProcessingState.QUEUED.value,
+                    provider="openrouter",
+                    model="model",
+                    prompt="prompt",
+                )
+            )
+
+    task = asyncio.create_task(add_processing_job())
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
+
+    await db_session.commit()
+    await task

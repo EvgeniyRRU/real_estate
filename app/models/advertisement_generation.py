@@ -22,7 +22,13 @@ class AdvertisementGenerationJob(Base):
             "state IN ('queued', 'processing', 'succeeded', 'failed')",
             name="ck_advertisement_generation_jobs_state",
         ),
-        UniqueConstraint("real_estate_id", "snapshot_hash", name="uq_advertisement_generation_snapshot"),
+        CheckConstraint("run_number >= 1", name="ck_advertisement_generation_jobs_run_number"),
+        UniqueConstraint(
+            "real_estate_id",
+            "snapshot_hash",
+            "run_number",
+            name="uq_advertisement_generation_snapshot_run",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -30,6 +36,7 @@ class AdvertisementGenerationJob(Base):
     state: Mapped[str] = mapped_column(String(32), nullable=False)
     normalization_job_ids: Mapped[list[int]] = mapped_column(JSON, nullable=False)
     snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    run_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     model: Mapped[str] = mapped_column(String(255), nullable=False)
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
