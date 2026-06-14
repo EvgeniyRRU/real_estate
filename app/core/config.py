@@ -59,7 +59,9 @@ class Settings(BaseSettings):
         default=10, ge=1, alias="NORMALIZATION_RETRY_INITIAL_DELAY_SECONDS"
     )
     normalization_retry_max_delay_seconds: int = Field(default=30, ge=1, alias="NORMALIZATION_RETRY_MAX_DELAY_SECONDS")
-    normalization_reconcile_interval_seconds: int = Field(default=5, ge=1, alias="NORMALIZATION_RECONCILE_INTERVAL_SECONDS")
+    normalization_reconcile_interval_seconds: int = Field(
+        default=5, ge=1, alias="NORMALIZATION_RECONCILE_INTERVAL_SECONDS"
+    )
     normalization_stale_timeout_seconds: int = Field(default=600, ge=1, alias="NORMALIZATION_STALE_TIMEOUT_SECONDS")
     advertisement_generation_max_attempts: int = Field(default=3, ge=1, alias="ADVERTISEMENT_GENERATION_MAX_ATTEMPTS")
     advertisement_generation_retry_initial_delay_seconds: int = Field(
