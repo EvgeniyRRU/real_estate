@@ -59,6 +59,7 @@ class SqlAlchemyRealEstateRepository(AbstractRealEstateRepository):
             .where(RealEstate.id == real_estate_id)
             .execution_options(populate_existing=True)
             .options(
+                selectinload(RealEstate.advertisement_generation_jobs),
                 selectinload(RealEstate.photos)
                 .selectinload(Upload.processing_jobs)
                 .selectinload(ImageProcessingJob.normalization_job)
@@ -70,6 +71,7 @@ class SqlAlchemyRealEstateRepository(AbstractRealEstateRepository):
             select(RealEstate)
             .execution_options(populate_existing=True)
             .options(
+                selectinload(RealEstate.advertisement_generation_jobs),
                 selectinload(RealEstate.photos)
                 .selectinload(Upload.processing_jobs)
                 .selectinload(ImageProcessingJob.normalization_job)

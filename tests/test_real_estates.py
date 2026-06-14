@@ -50,7 +50,7 @@ async def test_create_and_list_real_estates() -> None:
 
 
 @pytest.mark.asyncio
-async def test_read_real_estate_returns_photos_with_latest_processing_result() -> None:
+async def test_read_real_estate_returns_quiet_photo_processing_status() -> None:
     class FakeService:
         async def get(self, real_estate_id: int) -> dict | None:
             assert real_estate_id == 7
@@ -70,24 +70,7 @@ async def test_read_real_estate_returns_photos_with_latest_processing_result() -
                             "size_bytes": 10,
                             "created_at": NOW,
                         },
-                        "latest_processing_job": {
-                            "id": 13,
-                            "upload_id": 11,
-                            "state": "succeeded",
-                            "provider": "openrouter",
-                            "model": "openai/gpt-4.1-mini",
-                            "prompt": "Describe the image.",
-                            "description": "A bright room.",
-                            "raw_response": None,
-                            "error_message": None,
-                            "created_at": NOW,
-                            "updated_at": NOW,
-                            "started_at": NOW,
-                            "completed_at": NOW,
-                            "attempt_count": 1,
-                            "max_attempts": 3,
-                            "next_attempt_at": NOW,
-                        },
+                        "processing_scheduled": True,
                     }
                 ],
             }
@@ -100,11 +83,23 @@ async def test_read_real_estate_returns_photos_with_latest_processing_result() -
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert response.json()["photos"][0]["latest_processing_job"]["description"] == "A bright room."
+    assert response.json()["photos"][0] == {
+        "upload": {
+            "id": 11,
+            "original_filename": "room.jpg",
+            "stored_filename": "stored-room.jpg",
+            "file_path": "/tmp/stored-room.jpg",
+            "content_type": "image/jpeg",
+            "size_bytes": 10,
+            "created_at": NOW,
+        },
+        "processing_scheduled": True,
+    }
 
 
 @pytest.mark.asyncio
-async def test_add_real_estate_photo_returns_queued_processing_job() -> None:
+@pytest.mark.parametrize("processing_scheduled", [True, False])
+async def test_add_real_estate_photo_returns_quiet_processing_status(processing_scheduled: bool) -> None:
     class FakeService:
         async def add_photo(self, real_estate_id: int, file) -> dict | None:
             assert real_estate_id == 7
@@ -118,24 +113,7 @@ async def test_add_real_estate_photo_returns_queued_processing_job() -> None:
                     "size_bytes": 10,
                     "created_at": NOW,
                 },
-                "latest_processing_job": {
-                    "id": 13,
-                    "upload_id": 11,
-                    "state": "queued",
-                    "provider": "openrouter",
-                    "model": "openai/gpt-4.1-mini",
-                    "prompt": "Describe the image.",
-                    "description": None,
-                    "raw_response": None,
-                    "error_message": None,
-                    "created_at": NOW,
-                    "updated_at": NOW,
-                    "started_at": None,
-                    "completed_at": None,
-                    "attempt_count": 0,
-                    "max_attempts": 3,
-                    "next_attempt_at": NOW,
-                },
+                "processing_scheduled": processing_scheduled,
             }
 
     app.dependency_overrides[get_real_estate_service] = lambda: FakeService()
@@ -149,7 +127,18 @@ async def test_add_real_estate_photo_returns_queued_processing_job() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 201
-    assert response.json()["latest_processing_job"]["state"] == "queued"
+    assert response.json() == {
+        "upload": {
+            "id": 11,
+            "original_filename": "room.jpg",
+            "stored_filename": "stored-room.jpg",
+            "file_path": "/tmp/stored-room.jpg",
+            "content_type": "image/jpeg",
+            "size_bytes": 10,
+            "created_at": NOW,
+        },
+        "processing_scheduled": processing_scheduled,
+    }
 
 
 @pytest.mark.asyncio

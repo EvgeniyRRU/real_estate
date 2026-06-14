@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from app.models.advertisement_generation import AdvertisementGenerationState
 from app.models.image_processing import ImageProcessingJob, ImageProcessingState
 from app.models.real_estate import RealEstate, RealEstateStatus
-from app.schemas.image_processing import ImageProcessingJobRead
 from app.schemas.normalization import NormalizedImageAttributes, RealEstatePhotoProcessingResult
 from app.schemas.real_estate import RealEstateDetailRead, RealEstatePhotoRead, RealEstateSummaryRead
 from app.schemas.upload import UploadRead
@@ -89,7 +89,7 @@ class RealEstateService:
         job = await self._processing_service.create_job(upload.id)
         return RealEstatePhotoRead(
             upload=UploadRead.model_validate(upload),
-            latest_processing_job=ImageProcessingJobRead.model_validate(job) if job is not None else None,
+            processing_scheduled=job is not None,
         )
 
     @staticmethod
@@ -134,18 +134,38 @@ class RealEstateService:
     @staticmethod
     def build_detail(real_estate: RealEstate) -> RealEstateDetailRead:
         summary = RealEstateService.build_summary(real_estate)
-        photos = []
-        for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id)):
-            latest_job = RealEstateService._latest_job(upload.processing_jobs)
-            photos.append(
-                RealEstatePhotoRead(
-                    upload=UploadRead.model_validate(upload),
-                    latest_processing_job=(
-                        ImageProcessingJobRead.model_validate(latest_job) if latest_job is not None else None
-                    ),
-                )
+        advertisement_jobs = getattr(real_estate, "advertisement_generation_jobs", [])
+        latest_advertisement = max(
+            advertisement_jobs,
+            key=lambda job: (job.created_at or datetime.min.replace(tzinfo=UTC), job.id or 0),
+            default=None,
+        )
+        latest_successful_advertisement = max(
+            (
+                job
+                for job in advertisement_jobs
+                if job.state == AdvertisementGenerationState.SUCCEEDED.value and job.description
+            ),
+            key=lambda job: (job.created_at or datetime.min.replace(tzinfo=UTC), job.id or 0),
+            default=None,
+        )
+        photos = [
+            RealEstatePhotoRead(
+                upload=UploadRead.model_validate(upload),
+                processing_scheduled=bool(upload.processing_jobs),
             )
-        return RealEstateDetailRead(**summary.model_dump(), photos=photos)
+            for upload in sorted(real_estate.photos, key=lambda item: (item.created_at, item.id))
+        ]
+        return RealEstateDetailRead(
+            **summary.model_dump(),
+            advertisement_generation_job_id=latest_advertisement.id if latest_advertisement else None,
+            advertisement_generation_state=latest_advertisement.state if latest_advertisement else None,
+            advertisement_description=(
+                latest_successful_advertisement.description if latest_successful_advertisement else None
+            ),
+            advertisement_generation_error=latest_advertisement.error_message if latest_advertisement else None,
+            photos=photos,
+        )
 
     @staticmethod
     def _latest_job(jobs: list[ImageProcessingJob]) -> ImageProcessingJob | None:

@@ -6,6 +6,7 @@ from typing import Protocol
 import structlog
 
 from app.core.config import Settings
+from app.models.advertisement_generation import AdvertisementGenerationJob
 from app.models.image_processing import ImageProcessingState
 from app.models.normalization import NormalizationJob, NormalizationState
 from app.schemas.normalization import NormalizationInput
@@ -36,6 +37,10 @@ class NormalizationDispatcher(Protocol):
 
         """
         ...
+
+
+class AdvertisementGenerationJobCreator(Protocol):
+    async def create_job(self, real_estate_id: int) -> AdvertisementGenerationJob | None: ...
 
 
 class NormalizationService:
@@ -72,6 +77,7 @@ class NormalizationService:
         settings: Settings,
         normalizer_client: NormalizerClient | None = None,
         dispatcher: NormalizationDispatcher | None = None,
+        advertisement_generation_service: AdvertisementGenerationJobCreator | None = None,
     ) -> None:
         """
         Initialize the normalization service.
@@ -89,6 +95,8 @@ class NormalizationService:
             dispatcher: Optional background-job dispatcher. Dispatch errors are
                 logged while the durable normalization job remains queued for
                 reconciliation.
+            advertisement_generation_service: Optional next-stage service used
+                to create final advertisement work after normalization succeeds.
 
         """
         self._image_jobs_repo = image_jobs_repo
@@ -96,6 +104,7 @@ class NormalizationService:
         self.settings = settings
         self._client = normalizer_client or OpenRouterNormalizerClient(settings)
         self._dispatcher = dispatcher
+        self._advertisement_generation_service = advertisement_generation_service
 
     async def create_job(self, image_job_id: int) -> NormalizationJob | None:
         """
@@ -220,7 +229,20 @@ class NormalizationService:
         job.error_message = None
         job.completed_at = now
         job.updated_at = now
-        return await self._jobs_repo.save(job)
+        job = await self._jobs_repo.save(job)
+        if self._advertisement_generation_service is not None:
+            real_estate_id = await self._jobs_repo.get_real_estate_id(job)
+            if real_estate_id is not None:
+                try:
+                    await self._advertisement_generation_service.create_job(real_estate_id)
+                except Exception as exc:
+                    logger.exception(
+                        "advertisement_generation_handoff_failed",
+                        normalization_job_id=job.id,
+                        real_estate_id=real_estate_id,
+                        error_type=type(exc).__name__,
+                    )
+        return job
 
     async def _mark_failed(self, job: NormalizationJob, error: str) -> NormalizationJob:
         """

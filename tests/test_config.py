@@ -56,6 +56,18 @@ def test_docker_compose_forwards_vlm_description_prompt_path() -> None:
     assert compose["x-app-environment"]["VLM_DESCRIPTION_PROMPT_PATH"] == (
         "${VLM_DESCRIPTION_PROMPT_PATH:-prompts/vlm_description.md}"
     )
+    assert compose["x-app-environment"]["LLM_ADVERTISEMENT_PROMPT_PATH"] == (
+        "${LLM_ADVERTISEMENT_PROMPT_PATH:-prompts/llm_advertisement.md}"
+    )
+
+
+def test_settings_loads_advertisement_prompt(tmp_path: Path) -> None:
+    prompt_path = tmp_path / "advertisement.md"
+    prompt_path.write_text("\nGenerate final description.\n", encoding="utf-8")
+
+    settings = Settings(LLM_ADVERTISEMENT_PROMPT_PATH=prompt_path)
+
+    assert settings.llm_advertisement_prompt == "Generate final description."
 
 
 def test_settings_rejects_missing_vlm_description_prompt_file(tmp_path: Path) -> None:

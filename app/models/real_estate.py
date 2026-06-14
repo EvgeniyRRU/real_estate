@@ -31,3 +31,8 @@ class RealEstate(Base):
         nullable=False,
     )
     photos = relationship("Upload", back_populates="real_estate")
+    advertisement_generation_jobs = relationship(
+        "AdvertisementGenerationJob",
+        back_populates="real_estate",
+        cascade="all, delete-orphan",
+    )
