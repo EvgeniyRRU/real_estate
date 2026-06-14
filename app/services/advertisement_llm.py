@@ -142,6 +142,7 @@ class OpenRouterAdvertisementClient:
                     {"role": "system", "content": self._settings.llm_advertisement_prompt},
                     {"role": "user", "content": generation_input.model_dump_json()},
                 ],
+                temperature=0.4,
             )
         except (APIConnectionError, APITimeoutError) as exc:
             raise TransientVLMError(str(exc)) from exc

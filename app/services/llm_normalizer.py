@@ -175,6 +175,7 @@ class OpenRouterNormalizerClient:
                         "schema": NormalizedImageAttributes.model_json_schema(),
                     },
                 },
+                temperature=0,
             )
         except (APIConnectionError, APITimeoutError) as exc:
             raise TransientVLMError(str(exc)) from exc
