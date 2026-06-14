@@ -156,7 +156,10 @@ async def test_openrouter_normalizer_sends_description_and_extracted_attributes_
             return chat_completion(content)
 
     client = OpenRouterNormalizerClient(
-        settings=Settings(LLM_NORMALIZATION_PROMPT_PATH=prompt_path),
+        settings=Settings(
+            OPENROUTER_API_KEY="test-key",
+            LLM_NORMALIZATION_PROMPT_PATH=prompt_path,
+        ),
         openai_client=cast(
             "AsyncOpenAI",
             SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())),

@@ -42,7 +42,10 @@ async def test_openrouter_advertisement_client_sends_snapshot_and_returns_descri
             return chat_completion("Светлая квартира с современной гостиной.")
 
     client = OpenRouterAdvertisementClient(
-        settings=Settings(LLM_ADVERTISEMENT_PROMPT_PATH=prompt_path),
+        settings=Settings(
+            OPENROUTER_API_KEY="test-key",
+            LLM_ADVERTISEMENT_PROMPT_PATH=prompt_path,
+        ),
         openai_client=cast("AsyncOpenAI", SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))),
     )
     generation_input = AdvertisementGenerationInput(
