@@ -15,6 +15,8 @@ class ArqAdvertisementGenerationDispatcher:
     async def dispatch(self, job_id: int) -> None:
         redis = await create_pool(self._redis_settings)
         try:
-            await redis.enqueue_job("generate_advertisement", job_id, _job_id=advertisement_generation_arq_job_id(job_id))
+            await redis.enqueue_job(
+                "generate_advertisement", job_id, _job_id=advertisement_generation_arq_job_id(job_id)
+            )
         finally:
             await redis.aclose()

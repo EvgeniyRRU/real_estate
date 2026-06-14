@@ -62,7 +62,7 @@ class SqlAlchemyRealEstateRepository(AbstractRealEstateRepository):
                 selectinload(RealEstate.advertisement_generation_jobs),
                 selectinload(RealEstate.photos)
                 .selectinload(Upload.processing_jobs)
-                .selectinload(ImageProcessingJob.normalization_job)
+                .selectinload(ImageProcessingJob.normalization_job),
             )
         )
 
@@ -74,7 +74,7 @@ class SqlAlchemyRealEstateRepository(AbstractRealEstateRepository):
                 selectinload(RealEstate.advertisement_generation_jobs),
                 selectinload(RealEstate.photos)
                 .selectinload(Upload.processing_jobs)
-                .selectinload(ImageProcessingJob.normalization_job)
+                .selectinload(ImageProcessingJob.normalization_job),
             )
             .order_by(RealEstate.created_at.desc(), RealEstate.id.desc())
         )

@@ -306,7 +306,8 @@ class AdvertisementGenerationService:
             if job.attempt_count < job.max_attempts:
                 now = datetime.now(UTC)
                 delay = min(
-                    self._settings.advertisement_generation_retry_initial_delay_seconds * (3 ** (job.attempt_count - 1)),
+                    self._settings.advertisement_generation_retry_initial_delay_seconds
+                    * (3 ** (job.attempt_count - 1)),
                     self._settings.advertisement_generation_retry_max_delay_seconds,
                 )
                 job.state = AdvertisementGenerationState.QUEUED.value

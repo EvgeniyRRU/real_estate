@@ -215,9 +215,7 @@ class SqlAlchemyAdvertisementGenerationJobRepository:
 
         """
         if lock_uploads:
-            await self._db.scalars(
-                select(Upload.id).where(Upload.real_estate_id == real_estate_id).with_for_update()
-            )
+            await self._db.scalars(select(Upload.id).where(Upload.real_estate_id == real_estate_id).with_for_update())
         rows = list(
             await self._db.scalars(
                 select(NormalizationJob)
