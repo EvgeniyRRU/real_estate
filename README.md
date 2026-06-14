@@ -105,6 +105,11 @@ Successful liveness and readiness requests are omitted to reduce probe noise.
 
 `GET /api/v1/ready` checks PostgreSQL connectivity.
 
+`POST /api/v1/auth/token` accepts OAuth2 form fields `username` and `password`
+and returns a revocable bearer token valid for seven days. All other business
+endpoints require that token. `GET /api/v1/auth/me` returns the current user,
+and `POST /api/v1/auth/logout` revokes the presented token.
+
 `POST /api/v1/upload` accepts multipart image uploads in a `file` field, stores image bytes on disk, and stores metadata in PostgreSQL.
 
 `POST /api/v1/uploads/{upload_id}/processing-jobs` creates and dispatches a
@@ -128,6 +133,28 @@ make worker
 ```
 
 ### Smoke testing
+
+Create the first user from the deployment environment. Passwords are entered
+through hidden prompts and must contain 14-256 characters:
+
+```bash
+python -m app.cli.users create alice
+```
+
+Other operator commands are `set-password`, `disable`, `enable`, `unlock`,
+`revoke-sessions`, and `list`. Password changes and disabling an account revoke
+all active sessions immediately.
+
+Obtain a token before running protected HTTPie scripts:
+
+```bash
+docs/httpie/api/v1/auth/login.sh alice
+export AUTH_TOKEN="<access_token returned by login.sh>"
+docs/httpie/api/v1/auth/me.sh
+```
+
+Every protected script requires `AUTH_TOKEN` and sends it as a bearer token.
+The liveness, readiness, and login scripts remain public.
 
 If HTTPie returns `502 Bad Gateway` for a localhost endpoint while `curl` works,
 your system proxy settings are probably intercepting Python Requests traffic.

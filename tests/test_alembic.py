@@ -74,6 +74,28 @@ def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str)
     assert "real_estates" in table_names(postgres_database_url)
     assert "normalization_jobs" in table_names(postgres_database_url)
     assert "advertisement_generation_jobs" in table_names(postgres_database_url)
+    assert "users" in table_names(postgres_database_url)
+    assert "auth_sessions" in table_names(postgres_database_url)
+    assert column_names(postgres_database_url, "users") == [
+        "id",
+        "username",
+        "password_hash",
+        "is_active",
+        "failed_login_attempts",
+        "lockout_count",
+        "locked_until",
+        "created_at",
+        "updated_at",
+    ]
+    assert column_names(postgres_database_url, "auth_sessions") == [
+        "id",
+        "user_id",
+        "token_digest",
+        "expires_at",
+        "created_at",
+        "revoked_at",
+    ]
+    assert "ck_users_failed_login_attempts" in constraint_names(postgres_database_url, "users")
     assert column_names(postgres_database_url, "uploads") == [
         "id",
         "original_filename",
@@ -156,6 +178,8 @@ def test_alembic_upgrade_and_downgrade_uploads_table(postgres_database_url: str)
     assert "real_estates" not in table_names(postgres_database_url)
     assert "normalization_jobs" not in table_names(postgres_database_url)
     assert "advertisement_generation_jobs" not in table_names(postgres_database_url)
+    assert "users" not in table_names(postgres_database_url)
+    assert "auth_sessions" not in table_names(postgres_database_url)
 
 
 def test_advertisement_run_number_downgrade_refuses_to_delete_rerun_history(postgres_database_url: str) -> None:
