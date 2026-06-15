@@ -99,6 +99,63 @@ JSON records consistently include `timestamp`, `level`, `event`, `logger`,
 `service`, and `environment`, plus event-specific identifiers and counts.
 Successful liveness and readiness requests are omitted to reduce probe noise.
 
+### User management CLI
+
+The user management CLI operates directly on the database configured by
+`DATABASE_URL`. Initialize the database tables before using it:
+
+```bash
+make db-init
+```
+
+Run commands locally from the project root with:
+
+```bash
+uv run python -m app.cli.users <command> [username]
+```
+
+When using Docker Compose, run the CLI in the `web` service so it uses the
+Compose database configuration:
+
+```bash
+docker compose run --rm web uv run --no-sync python -m app.cli.users <command> [username]
+```
+
+Available commands:
+
+| Command | Description |
+| --- | --- |
+| `list` | List usernames and show whether each account is `active` or `disabled`. |
+| `create <username>` | Create an active user. Prompts for a password and confirmation. |
+| `set-password <username>` | Set a new password, clear login lockouts, and revoke all active sessions. |
+| `disable <username>` | Disable login for the user and revoke all active sessions. |
+| `enable <username>` | Re-enable login for a disabled user. |
+| `unlock <username>` | Clear failed-login counters and the current lockout. |
+| `revoke-sessions <username>` | Revoke all active sessions without changing the password or account status. |
+
+For example:
+
+```bash
+uv run python -m app.cli.users create alice
+uv run python -m app.cli.users list
+uv run python -m app.cli.users set-password alice
+uv run python -m app.cli.users disable alice
+uv run python -m app.cli.users enable alice
+uv run python -m app.cli.users unlock alice
+uv run python -m app.cli.users revoke-sessions alice
+```
+
+Usernames are trimmed, converted to lowercase, and must contain 3-64 ASCII
+letters, numbers, dots, underscores, or hyphens. They must start with a letter
+or number. Password entry is hidden; passwords must contain 14-256 characters,
+must not start or end with whitespace, and must match the confirmation prompt.
+
+Use `--help` to show the command list:
+
+```bash
+uv run python -m app.cli.users --help
+```
+
 ### Endpoints
 
 `GET /api/v1/ping` returns liveness status.
@@ -134,16 +191,11 @@ make worker
 
 ### Smoke testing
 
-Create the first user from the deployment environment. Passwords are entered
-through hidden prompts and must contain 14-256 characters:
+Create the first user from the deployment environment:
 
 ```bash
-python -m app.cli.users create alice
+uv run python -m app.cli.users create alice
 ```
-
-Other operator commands are `set-password`, `disable`, `enable`, `unlock`,
-`revoke-sessions`, and `list`. Password changes and disabling an account revoke
-all active sessions immediately.
 
 Obtain a token before running protected HTTPie scripts:
 
