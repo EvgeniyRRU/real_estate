@@ -1,0 +1,136 @@
+x-app-image: &app-image ${IMAGE:-ghcr.io/owner/diplome}:${IMAGE_TAG:-commit-sha}
+
+x-app-environment: &app-environment
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+  UPLOAD_DIR: /app/uploads
+  REDIS_URL: redis://redis:6379/0
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+  OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+  OPENROUTER_VLM_MODEL: ${OPENROUTER_VLM_MODEL:-openai/gpt-4.1-mini}
+  OPENROUTER_LLM_MODEL: ${OPENROUTER_LLM_MODEL:-openai/gpt-4.1-mini}
+  VLM_DESCRIPTION_PROMPT_PATH: ${VLM_DESCRIPTION_PROMPT_PATH:-prompts/vlm_description.md}
+  LLM_NORMALIZATION_PROMPT_PATH: ${LLM_NORMALIZATION_PROMPT_PATH:-prompts/llm_normalization.md}
+  LLM_ADVERTISEMENT_PROMPT_PATH: ${LLM_ADVERTISEMENT_PROMPT_PATH:-prompts/llm_advertisement.md}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+
+services:
+  web:
+    image: *app-image
+    environment:
+      <<: *app-environment
+      SERVICE_NAME: diplome-web
+    expose:
+      - "8000"
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - uv run --no-sync python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=5).read()"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - backend
+
+  worker:
+    image: *app-image
+    command: uv run --no-sync arq app.worker.WorkerSettings
+    environment:
+      <<: *app-environment
+      SERVICE_NAME: diplome-worker
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - backend
+
+  migrate:
+    image: *app-image
+    command: uv run --no-sync alembic upgrade head
+    environment:
+      <<: *app-environment
+      SERVICE_NAME: diplome-migrate
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - backend
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - backend
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - backend
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - backend
+
+networks:
+  backend:
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads:
+  caddy_data:
+  caddy_config:

@@ -232,3 +232,116 @@ NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
 ```
 
 The scripts under `scripts/` set this bypass automatically.
+
+### Production VPS deployment
+
+The production deployment runs one immutable GHCR image on a single Ubuntu
+24.04 LTS VPS with Docker Compose, Caddy-managed HTTPS, PostgreSQL, Redis, and
+a shared uploads volume. The only public container ports are Caddy's `80` and
+`443`; PostgreSQL, Redis, the web process, and the worker stay on the Compose
+network.
+
+Prepare the VPS:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker "$USER"
+mkdir -p ~/diplome
+```
+
+Point the deployment domain's DNS record at the VPS public IP, copy
+`compose.prod.yml` and `Caddyfile` into `~/diplome`, and create a server-only
+`.env` from `.env.production.example`. Replace `IMAGE`, `IMAGE_TAG`,
+`POSTGRES_PASSWORD`, `OPENROUTER_API_KEY`, and `DOMAIN` with real values. Use a
+read-only GHCR token if the package is private:
+
+```bash
+echo "<ghcr-token>" | docker login ghcr.io -u "<github-user>" --password-stdin
+```
+
+First deployment:
+
+```bash
+cd ~/diplome
+docker compose --env-file .env -f compose.prod.yml pull
+docker compose --env-file .env -f compose.prod.yml up -d db redis
+docker compose --env-file .env -f compose.prod.yml run --rm migrate
+docker compose --env-file .env -f compose.prod.yml up -d web worker caddy
+docker compose --env-file .env -f compose.prod.yml run --rm web python -m app.cli.users create admin
+curl --fail --silent --show-error "https://$DOMAIN/api/v1/ping"
+curl --fail --silent --show-error "https://$DOMAIN/api/v1/ready"
+```
+
+After the health checks pass, log in through the API, upload an image, start
+processing, and confirm the worker completes the job. Reboot the VPS once and
+confirm `web`, `worker`, `db`, `redis`, and `caddy` recover automatically:
+
+```bash
+docker compose --env-file .env -f compose.prod.yml ps
+```
+
+Rollout:
+
+1. Select a successful GHCR commit SHA.
+2. Create database and uploads backups.
+3. Set `IMAGE_TAG` in `.env` to the selected SHA.
+4. Pull the image.
+5. Run migrations.
+6. Recreate `web` and `worker`.
+7. Run health checks and one workflow smoke test.
+
+```bash
+docker compose --env-file .env -f compose.prod.yml pull
+docker compose --env-file .env -f compose.prod.yml run --rm migrate
+docker compose --env-file .env -f compose.prod.yml up -d web worker
+curl --fail --silent --show-error "https://$DOMAIN/api/v1/ping"
+curl --fail --silent --show-error "https://$DOMAIN/api/v1/ready"
+```
+
+Rollback:
+
+1. Restore the previous `IMAGE_TAG` in `.env`.
+2. Pull and recreate `web` and `worker`.
+3. Restore the database backup when the migration is not backward-compatible.
+
+```bash
+docker compose --env-file .env -f compose.prod.yml pull
+docker compose --env-file .env -f compose.prod.yml up -d web worker
+```
+
+Backups:
+
+```bash
+mkdir -p backups
+docker compose --env-file .env -f compose.prod.yml exec -T db \
+  pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom \
+  > "backups/diplome-$(date +%F).dump"
+docker run --rm \
+  -v diplome_uploads:/uploads:ro \
+  -v "$PWD/backups:/backups" \
+  alpine tar -czf "/backups/uploads-backup-$(date +%F).tar.gz" -C / uploads
+```
+
+Copy both backup files to storage outside the VPS and keep at least seven daily
+copies for the demo deployment.
+
+Restore:
+
+```bash
+docker compose --env-file .env -f compose.prod.yml up -d db redis
+docker compose --env-file .env -f compose.prod.yml exec -T db \
+  pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists \
+  < backups/diplome-YYYY-MM-DD.dump
+docker run --rm \
+  -v diplome_uploads:/uploads \
+  -v "$PWD/backups:/backups:ro" \
+  alpine sh -c "rm -rf /uploads/* && tar -xzf /backups/uploads-backup-YYYY-MM-DD.tar.gz -C /"
+docker compose --env-file .env -f compose.prod.yml up -d web worker caddy
+```
+
+Validate restored data in a temporary environment before relying on the
+procedure: uploaded files should exist in the uploads volume, metadata should
+match the database rows, and the API should return the restored real-estate and
+job records.
