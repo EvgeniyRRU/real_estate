@@ -4,7 +4,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
-from app.models import ImageProcessingJob, NormalizationJob, RealEstate, Upload
+from app.models import AuthSession, ImageProcessingJob, NormalizationJob, RealEstate, Upload, User
 from app.models.base import Base
 
 config = context.config

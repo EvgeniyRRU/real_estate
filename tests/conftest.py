@@ -17,6 +17,21 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.models.base import Base
+from app.api.v1.dependencies import get_current_session
+from app.main import app
+from app.schemas.auth import AuthenticatedSession, CurrentUserRead
+
+
+@pytest.fixture(autouse=True)
+def authenticated_api_requests() -> Generator[None]:
+    app.dependency_overrides[get_current_session] = lambda: AuthenticatedSession(
+        token="test-token",
+        user=CurrentUserRead(id=1, username="test-user"),
+    )
+    try:
+        yield
+    finally:
+        app.dependency_overrides.clear()
 
 
 def _postgres_url(postgres: PostgresContainer, database: str | None = None) -> str:

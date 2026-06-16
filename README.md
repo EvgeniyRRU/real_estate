@@ -99,11 +99,73 @@ JSON records consistently include `timestamp`, `level`, `event`, `logger`,
 `service`, and `environment`, plus event-specific identifiers and counts.
 Successful liveness and readiness requests are omitted to reduce probe noise.
 
+### User management CLI
+
+The user management CLI operates directly on the database configured by
+`DATABASE_URL`. Initialize the database tables before using it:
+
+```bash
+make db-init
+```
+
+Run commands locally from the project root with:
+
+```bash
+uv run python -m app.cli.users <command> [username]
+```
+
+When using Docker Compose, run the CLI in the `web` service so it uses the
+Compose database configuration:
+
+```bash
+docker compose run --rm web uv run --no-sync python -m app.cli.users <command> [username]
+```
+
+Available commands:
+
+| Command | Description |
+| --- | --- |
+| `list` | List usernames and show whether each account is `active` or `disabled`. |
+| `create <username>` | Create an active user. Prompts for a password and confirmation. |
+| `set-password <username>` | Set a new password, clear login lockouts, and revoke all active sessions. |
+| `disable <username>` | Disable login for the user and revoke all active sessions. |
+| `enable <username>` | Re-enable login for a disabled user. |
+| `unlock <username>` | Clear failed-login counters and the current lockout. |
+| `revoke-sessions <username>` | Revoke all active sessions without changing the password or account status. |
+
+For example:
+
+```bash
+uv run python -m app.cli.users create alice
+uv run python -m app.cli.users list
+uv run python -m app.cli.users set-password alice
+uv run python -m app.cli.users disable alice
+uv run python -m app.cli.users enable alice
+uv run python -m app.cli.users unlock alice
+uv run python -m app.cli.users revoke-sessions alice
+```
+
+Usernames are trimmed, converted to lowercase, and must contain 3-64 ASCII
+letters, numbers, dots, underscores, or hyphens. They must start with a letter
+or number. Password entry is hidden; passwords must contain 14-256 characters,
+must not start or end with whitespace, and must match the confirmation prompt.
+
+Use `--help` to show the command list:
+
+```bash
+uv run python -m app.cli.users --help
+```
+
 ### Endpoints
 
 `GET /api/v1/ping` returns liveness status.
 
 `GET /api/v1/ready` checks PostgreSQL connectivity.
+
+`POST /api/v1/auth/token` accepts OAuth2 form fields `username` and `password`
+and returns a revocable bearer token valid for seven days. All other business
+endpoints require that token. `GET /api/v1/auth/me` returns the current user,
+and `POST /api/v1/auth/logout` revokes the presented token.
 
 `POST /api/v1/upload` accepts multipart image uploads in a `file` field, stores image bytes on disk, and stores metadata in PostgreSQL.
 
@@ -128,6 +190,23 @@ make worker
 ```
 
 ### Smoke testing
+
+Create the first user from the deployment environment:
+
+```bash
+uv run python -m app.cli.users create alice
+```
+
+Obtain a token before running protected HTTPie scripts:
+
+```bash
+docs/httpie/api/v1/auth/login.sh alice
+export AUTH_TOKEN="<access_token returned by login.sh>"
+docs/httpie/api/v1/auth/me.sh
+```
+
+Every protected script requires `AUTH_TOKEN` and sends it as a bearer token.
+The liveness, readiness, and login scripts remain public.
 
 If HTTPie returns `502 Bad Gateway` for a localhost endpoint while `curl` works,
 your system proxy settings are probably intercepting Python Requests traffic.
