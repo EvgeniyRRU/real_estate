@@ -70,6 +70,7 @@ exclude = [
     "venv",
     "alembic",
     ".pre-commit-config.yaml",
+    "*.ipynb",
 ]
 target-version = "py313"
 #format = "text"
