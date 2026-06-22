@@ -7,12 +7,12 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.16.0",
     "arq>=0.26.3",
-    "fastapi[standard]>=0.137.1",
+    "fastapi[standard]>=0.138.0",
     "httpx>=0.28.1",
-    "openai>=2.41.1",
+    "openai>=2.43.0",
     "psycopg[binary]>=3.3.4",
     "pwdlib[argon2]>=0.3.0",
-    "pydantic-settings>=2.9.1",
+    "pydantic-settings>=2.14.2",
     "python-multipart>=0.0.32",
     "sqlalchemy>=2.0.51",
     "structlog>=25.4.0",
@@ -21,10 +21,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pip-audit>=2.10.1",
-    "pytest>=9.1.0",
+    "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.15.17",
+    "ruff>=0.15.18",
     "testcontainers[postgres]>=4.14.2",
 ]
 
